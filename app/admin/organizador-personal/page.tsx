@@ -18,6 +18,8 @@ const opciones: { etiqueta: string; icono: string }[] = [
   { etiqueta: "Gastos", icono: "📉" },
   { etiqueta: "Por cobrar", icono: "🤝" },
   { etiqueta: "Por pagar", icono: "💳" },
+  { etiqueta: "Clientes", icono: "👥" },
+  { etiqueta: "Fechas de pago de suscripciones", icono: "🔁" },
 ];
 
 function claveDia(fecha: Date) {
@@ -36,6 +38,7 @@ export default function OrganizadorPersonalPage() {
   });
   const [fechaElegida, setFechaElegida] = useState(() => claveDia(new Date()));
   const [tipoElegido, setTipoElegido] = useState<TipoActividad | null>(null);
+  const [seccionActiva, setSeccionActiva] = useState("Inicio");
 
   useEffect(() => {
     let activo = true;
@@ -110,7 +113,7 @@ export default function OrganizadorPersonalPage() {
         </div>
 
         <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          Primera etapa: estructura visual y calendario navegable. Todavía no se guardan notas, pagos ni compromisos; prepararemos la base de datos privada antes de habilitar esas funciones.
+          Segunda etapa: navegación y secciones de clientes, cobros, pagos y suscripciones. Los datos todavía no se guardan; falta implementar la base privada y la autorización del servidor.
         </p>
 
         <div className="grid gap-4 xl:grid-cols-[175px_240px_minmax(0,1fr)_340px] 2xl:grid-cols-[200px_280px_minmax(0,1fr)_390px]">
@@ -118,9 +121,10 @@ export default function OrganizadorPersonalPage() {
             <h2 className="mb-3 text-sm font-black uppercase tracking-wide text-slate-500">Panel principal</h2>
             <nav className="space-y-1">
               {opciones.map(({ etiqueta, icono }) => (
-                <div key={etiqueta} className={`flex items-center gap-2 rounded-xl px-3 py-3 text-sm font-semibold ${etiqueta === "Inicio" ? "bg-indigo-50 text-indigo-800" : "text-slate-600"}`}>
-                  <span aria-hidden="true">{icono}</span>{etiqueta}
-                </div>
+                <button key={etiqueta} type="button" onClick={() => setSeccionActiva(etiqueta)} aria-current={seccionActiva === etiqueta ? "page" : undefined}
+                  className={`flex w-full items-center gap-2 rounded-xl px-3 py-3 text-left text-sm font-semibold transition hover:bg-indigo-50 ${seccionActiva === etiqueta ? "bg-indigo-50 text-indigo-800" : "text-slate-600"}`}>
+                  <span aria-hidden="true">{icono}</span><span>{etiqueta}</span>
+                </button>
               ))}
             </nav>
           </aside>
@@ -134,6 +138,28 @@ export default function OrganizadorPersonalPage() {
           </section>
 
           <section className="min-w-0 space-y-4">
+            {seccionActiva !== "Inicio" && (
+              <div className="rounded-2xl border border-indigo-200 bg-indigo-50 p-5 shadow-sm">
+                <h2 className="text-xl font-black text-indigo-950">{seccionActiva}</h2>
+                {seccionActiva === "Clientes" ? (
+                  <>
+                    <p className="mt-2 text-sm text-indigo-900">Acá vas a tener tu agenda de personas y clientes, con sus datos de contacto y el historial de lo que te deben o les debés.</p>
+                    <p className="mt-4 rounded-xl bg-white p-4 text-sm text-slate-600">Todavía no hay clientes registrados en el organizador. El formulario y el guardado privado se incorporarán en la siguiente etapa.</p>
+                  </>
+                ) : seccionActiva === "Fechas de pago de suscripciones" ? (
+                  <>
+                    <p className="mt-2 text-sm text-indigo-900">Control de servicios recurrentes: importe, moneda, fecha de renovación, frecuencia, medio de pago y renovación automática.</p>
+                    <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                      <div className="rounded-xl bg-white p-4"><p className="text-xs font-semibold text-slate-500">Total mensual en pesos</p><p className="mt-2 text-lg font-bold text-slate-800">Sin datos</p></div>
+                      <div className="rounded-xl bg-white p-4"><p className="text-xs font-semibold text-slate-500">Total mensual en dólares</p><p className="mt-2 text-lg font-bold text-slate-800">Sin datos</p></div>
+                    </div>
+                    <p className="mt-3 rounded-xl bg-white p-4 text-sm text-slate-600">Todavía no hay suscripciones cargadas. Cuando habilitemos el guardado, se mostrarán por próximo vencimiento y se conectarán con las alertas y el calendario.</p>
+                  </>
+                ) : (
+                  <p className="mt-2 text-sm text-indigo-900">Seleccionaste {seccionActiva}. Esta sección se conectará con los registros reales del organizador en una próxima etapa.</p>
+                )}
+              </div>
+            )}
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               <h2 className="text-xl font-black">Control general</h2>
               <p className="mt-1 text-sm text-slate-500">Notas, eventos, movimientos y compromisos</p>
@@ -146,8 +172,16 @@ export default function OrganizadorPersonalPage() {
                 ))}
               </div>
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                <div className="rounded-xl border border-slate-200 p-4"><h3 className="font-bold">🤝 Por cobrar</h3><p className="mt-2 text-sm text-slate-500">Personas, importes y pagos parciales.</p></div>
-                <div className="rounded-xl border border-slate-200 p-4"><h3 className="font-bold">💳 Por pagar</h3><p className="mt-2 text-sm text-slate-500">Deudas, cuotas y vencimientos.</p></div>
+                <div className="rounded-xl border border-slate-200 p-4">
+                  <h3 className="font-bold">🤝 Por cobrar</h3>
+                  <p className="mt-1 text-xs text-slate-500">Pendientes ordenados por vencimiento más próximo.</p>
+                  <div className="mt-3 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-sm text-slate-500">No hay cobros registrados todavía.</div>
+                </div>
+                <div className="rounded-xl border border-slate-200 p-4">
+                  <h3 className="font-bold">💳 Por pagar</h3>
+                  <p className="mt-1 text-xs text-slate-500">Deudas y cuotas pendientes, con vencidas primero.</p>
+                  <div className="mt-3 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-sm text-slate-500">No hay pagos pendientes registrados todavía.</div>
+                </div>
               </div>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
