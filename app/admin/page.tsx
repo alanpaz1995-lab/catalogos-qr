@@ -2487,6 +2487,30 @@ const cargarDashboard = useCallback(async () => {
           </section>
         )}
 
+        {empresa?.id === 1 && (
+          <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="text-xs font-black uppercase tracking-[0.18em] text-slate-400">
+                  MÓDULO EXCLUSIVO · EMPRESA ID 1
+                </p>
+                <h2 className="mt-1 text-lg font-black text-slate-900">
+                  Organizador Personal
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  Agenda, alertas, notas y control de ingresos, gastos y compromisos personales.
+                </p>
+              </div>
+              <Link
+                href="/admin/organizador-personal"
+                className="shrink-0 rounded-2xl bg-indigo-700 px-5 py-3 text-center text-sm font-black text-white shadow-sm transition hover:bg-indigo-800"
+              >
+                🗓️ Abrir Organizador Personal
+              </Link>
+            </div>
+          </section>
+        )}
+
         {estadoPrueba?.mostrarAviso && (
 
           <section
