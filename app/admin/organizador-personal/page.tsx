@@ -285,7 +285,7 @@ export default function OrganizadorPersonalPage() {
       const { error: err } = await supabase.from("op_abonos").insert({ registro_id: r.id, importe: valor, fecha: hoy() });
       if (err) throw err;
       setMontoAbono(actual => ({ ...actual, [r.id]: "" }));
-    }, "Abono guardado y saldo actualizado.");
+    }, r.tipo === "cobrar" ? "Cobro guardado: se sumó a los ingresos del mes correspondiente y bajó la deuda." : "Pago guardado: se sumó a los egresos del mes correspondiente y bajó la deuda.");
   }
   async function alternarCompletado(r: Registro) {
     await ejecutar(async () => {
@@ -313,8 +313,39 @@ export default function OrganizadorPersonalPage() {
   }, [registros, suscripciones]);
   const dias = useMemo(() => { const primero = (new Date(mes.getFullYear(), mes.getMonth(), 1).getDay() + 6) % 7; const cantidad = new Date(mes.getFullYear(), mes.getMonth() + 1, 0).getDate(); return [...Array.from({ length: primero }, () => null as string | null), ...Array.from({ length: cantidad }, (_, i) => fechaClave(new Date(mes.getFullYear(), mes.getMonth(), i + 1)))]; }, [mes]);
   const inicioMesActual = hoy().slice(0, 7);
-  const ingresos = registros.filter(r => r.fecha.startsWith(inicioMesActual) && (r.tipo === "ingreso" || r.tipo === "venta")).reduce((n, r) => n + (r.moneda === "ARS" ? Number(r.importe || 0) : 0), 0);
-  const gastos = registros.filter(r => r.fecha.startsWith(inicioMesActual) && (r.tipo === "gasto" || r.tipo === "compra")).reduce((n, r) => n + (r.moneda === "ARS" ? Number(r.importe || 0) : 0), 0);
+  // Caja personal por movimientos efectivamente registrados. Una deuda no suma al
+  // saldo al crearla: sus abonos sí cuentan, en la fecha en que se recibieron/pagaron.
+  // Se lee op_abonos directamente para incluir también los abonos ya existentes
+  // sin crear un segundo registro que duplicaría el ingreso o egreso.
+  const movimientosCaja = useMemo(() => {
+    const directos = registros
+      .filter(r => r.moneda === "ARS" && ["ingreso", "venta", "gasto", "compra"].includes(r.tipo))
+      .map(r => ({
+        id: `registro-${r.id}`,
+        fecha: r.fecha,
+        titulo: r.titulo,
+        importe: Number(r.importe || 0),
+        clase: ["ingreso", "venta"].includes(r.tipo) ? "ingreso" : "egreso",
+        origen: "Registro directo",
+      }));
+    const porId = new Map(registros.map(r => [r.id, r]));
+    const parciales = abonos.flatMap(a => {
+      const deuda = porId.get(a.registro_id);
+      if (!deuda || deuda.moneda !== "ARS" || !["cobrar", "pagar"].includes(deuda.tipo)) return [];
+      return [{
+        id: `abono-${a.id}`,
+        fecha: a.fecha,
+        titulo: deuda.titulo,
+        importe: Number(a.importe),
+        clase: deuda.tipo === "cobrar" ? "ingreso" : "egreso",
+        origen: deuda.tipo === "cobrar" ? "Cobro parcial" : "Pago parcial",
+      }];
+    });
+    return [...directos, ...parciales].sort((a, b) => b.fecha.localeCompare(a.fecha));
+  }, [registros, abonos]);
+  const movimientosMes = movimientosCaja.filter(m => m.fecha.startsWith(inicioMesActual));
+  const ingresos = movimientosMes.filter(m => m.clase === "ingreso").reduce((total, m) => total + m.importe, 0);
+  const gastos = movimientosMes.filter(m => m.clase === "egreso").reduce((total, m) => total + m.importe, 0);
   const cobrar = deudas.filter(r => r.tipo === "cobrar");
   const pagar = deudas.filter(r => r.tipo === "pagar");
   function listadoDeudas(items: Registro[]) {
@@ -380,7 +411,7 @@ export default function OrganizadorPersonalPage() {
               })}
             </div>
           </section>}
-          {seccion !== "Fechas de pago de suscripciones" && <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="text-xl font-black">Control general</h2><p className="text-xs text-slate-500">Ingresos y egresos del mes actual en ARS; importes en USD y deudas pendientes se muestran aparte. No equivale a saldo bancario.</p><div className="mt-4 grid gap-3 sm:grid-cols-3">{[{ t: "Ingresos ARS", v: ingresos, c: "text-green-700" }, { t: "Egresos ARS", v: gastos, c: "text-red-700" }, { t: "Diferencia ARS", v: ingresos-gastos, c: "text-indigo-700" }].map(x => <div key={x.t} className="rounded-xl bg-slate-50 p-3"><p className="text-xs font-bold text-slate-500">{x.t}</p><p className={`mt-2 text-xl font-black ${x.c}`}>{pesos(x.v, "ARS")}</p></div>)}</div><div className="mt-3 grid gap-3 sm:grid-cols-2"><div className="rounded-xl border p-3"><h3 className="mb-3 font-bold">🤝 Por cobrar</h3><div className="space-y-2">{listadoDeudas(cobrar)}</div></div><div className="rounded-xl border p-3"><h3 className="mb-3 font-bold">💳 Por pagar</h3><div className="space-y-2">{listadoDeudas(pagar)}</div></div></div></section>}
+          {seccion !== "Fechas de pago de suscripciones" && <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="text-xl font-black">Control general</h2><p className="text-xs text-slate-500">Movimientos de {new Intl.DateTimeFormat("es-AR", { month: "long", year: "numeric" }).format(new Date())} en ARS. Incluye cobros y pagos parciales de deudas según su fecha real; crear una deuda no mueve la caja. No equivale a saldo bancario.</p><div className="mt-4 grid gap-3 sm:grid-cols-3">{[{ t: "Ingresos ARS", v: ingresos, c: "text-green-700" }, { t: "Egresos ARS", v: gastos, c: "text-red-700" }, { t: "Diferencia ARS", v: ingresos-gastos, c: "text-indigo-700" }].map(x => <div key={x.t} className="rounded-xl bg-slate-50 p-3"><p className="text-xs font-bold text-slate-500">{x.t}</p><p className={`mt-2 text-xl font-black ${x.c}`}>{pesos(x.v, "ARS")}</p></div>)}</div><div className="mt-3 grid gap-3 sm:grid-cols-2"><div className="rounded-xl border p-3"><h3 className="mb-3 font-bold">🤝 Por cobrar</h3><div className="space-y-2">{listadoDeudas(cobrar)}</div></div><div className="rounded-xl border p-3"><h3 className="mb-3 font-bold">💳 Por pagar</h3><div className="space-y-2">{listadoDeudas(pagar)}</div></div></div><div className="mt-4 rounded-xl border border-slate-200 p-3"><h3 className="text-sm font-black">Movimientos de caja del mes</h3><div className="mt-2 max-h-64 space-y-2 overflow-y-auto">{movimientosMes.length ? movimientosMes.map(m => <div key={m.id} className="flex items-start justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2 text-sm"><div><p className="font-semibold">{m.titulo}</p><p className="text-xs text-slate-500">{m.origen} · {fechaVisible(m.fecha)}</p></div><span className={`shrink-0 font-black ${m.clase === "ingreso" ? "text-green-700" : "text-red-700"}`}>{m.clase === "ingreso" ? "+" : "−"}{pesos(m.importe, "ARS")}</span></div>) : <p className="text-sm text-slate-500">Todavía no hay movimientos de caja registrados este mes.</p>}</div></div></section>}
           {seccion !== "Fechas de pago de suscripciones" && <section id="form-registro" className="scroll-mt-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><button type="button" aria-expanded={cargaRapidaAbierta} aria-controls="contenido-carga-rapida" onClick={() => setCargaRapidaAbierta(abierta => !abierta)} className="flex w-full items-center justify-between gap-3 text-left" ><span className="flex items-center gap-2 text-lg font-black"><span aria-hidden="true">➕</span>{editandoRegistro ? "Editar registro" : "Carga rápida"}</span><span className="rounded-lg bg-indigo-50 px-3 py-1.5 text-sm font-bold text-indigo-700">{cargaRapidaAbierta ? "▲ Cerrar" : "▼ Abrir"}</span></button>{cargaRapidaAbierta && <div id="contenido-carga-rapida"><p className="mt-3 text-sm text-slate-500">{editandoRegistro ? "Modificá los datos y guardá para actualizar el registro existente." : "Guardá actividades, notas, gastos o deudas en Supabase."}</p><form onSubmit={guardarRegistro} className="mt-4 grid gap-3 sm:grid-cols-2"><label className="text-sm font-semibold">Tipo<select value={tipo} onChange={e => setTipo(e.target.value as Tipo)} className="mt-1 w-full rounded-xl border p-3">{tipos.map(t => <option key={t} value={t}>{tipoLabel[t]}</option>)}</select></label><label className="text-sm font-semibold">Fecha<input required type="date" value={fecha} onChange={e => setFecha(e.target.value)} className="mt-1 w-full rounded-xl border p-3"/></label><label className="text-sm font-semibold sm:col-span-2">Título<input maxLength={220} required value={titulo} onChange={e => setTitulo(e.target.value)} placeholder="Ej.: Pago de reparación" className="mt-1 w-full rounded-xl border p-3"/></label><label className="text-sm font-semibold sm:col-span-2">Detalle<textarea value={descripcion} onChange={e => setDescripcion(e.target.value)} className="mt-1 w-full rounded-xl border p-3"/></label><label className="text-sm font-semibold">Categoría<select value={categoria} onChange={e => setCategoria(e.target.value)} className="mt-1 w-full rounded-xl border p-3"><option>Personal</option><option>El Remanso</option><option>ComerSyS</option><option>Otros</option></select></label><label className="text-sm font-semibold">Cliente
                 <select value={personaId} onChange={e => { if (e.target.value === "__agregar_cliente__") agregarClienteDesdeRegistro(); else setPersonaId(e.target.value); }} className="mt-1 w-full rounded-xl border p-3">
                   <option value="">Sin cliente</option>
