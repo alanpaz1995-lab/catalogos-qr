@@ -20,7 +20,19 @@ const tipoLabel: Record<Tipo, string> = { nota: "Nota", tarea: "Tarea", evento: 
 const pesos = (valor: number, moneda: string) => new Intl.NumberFormat("es-AR", { style: "currency", currency: moneda }).format(valor);
 const hoy = () => fechaClave(new Date());
 function fechaClave(fecha: Date) { return `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, "0")}-${String(fecha.getDate()).padStart(2, "0")}`; }
-function fechaVisible(fecha: string) { return new Intl.DateTimeFormat("es-AR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" }).format(new Date(`${fecha}T12:00:00Z`)); }
+function fechaVisible(fecha: string | null | undefined) {
+  // Los inputs type="date" pueden emitir una cadena vacía mientras el usuario escribe.
+  // No formatear fechas parciales o inválidas: Intl.DateTimeFormat lanza RangeError.
+  if (!fecha || !/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return "Fecha sin definir";
+  const [anio, mes, dia] = fecha.split("-").map(Number);
+  const valor = new Date(Date.UTC(anio, mes - 1, dia, 12));
+  if (valor.getUTCFullYear() !== anio || valor.getUTCMonth() !== mes - 1 || valor.getUTCDate() !== dia) {
+    return "Fecha sin definir";
+  }
+  return new Intl.DateTimeFormat("es-AR", {
+    day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC",
+  }).format(valor);
+}
 function errorTexto(err: unknown) { return err instanceof Error ? err.message : "Ocurrió un error. Volvé a intentar."; }
 function numeroSeguro(texto: string) { const n = Number(texto); return Number.isFinite(n) && n >= 0 ? n : NaN; }
 
