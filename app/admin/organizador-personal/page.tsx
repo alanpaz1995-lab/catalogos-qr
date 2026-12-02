@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import { supabase } from "@/lib/supabase";
 
 type Persona = { id: string; nombre: string; telefono: string | null; whatsapp: string | null; direccion: string | null; notas: string | null };
-type Registro = { id: string; tipo: string; titulo: string; descripcion: string | null; categoria: string; fecha: string; hora: string | null; vencimiento: string | null; persona_id: string | null; suscripcion_id: string | null; importe: number | null; moneda: "ARS" | "USD"; completado: boolean };
+type Registro = { id: string; tipo: string; titulo: string; descripcion: string | null; categoria: string; fecha: string; hora: string | null; vencimiento: string | null; persona_id: string | null; suscripcion_id: string | null; importe: number | null; moneda: "ARS" | "USD"; completado: boolean; repeticion: string; serie_id: string | null; periodo: string | null; anulado: boolean; fecha_liquidacion: string | null };
 type Abono = { id: string; registro_id: string; fecha: string; importe: number; descripcion: string | null };
 type Suscripcion = { id: string; nombre: string; importe: number; moneda: "ARS" | "USD"; frecuencia: string; proximo_vencimiento: string; medio_pago: string | null; renovacion_automatica: boolean; activa: boolean };
 type Estado = "verificando" | "autorizado" | "denegado";
@@ -17,6 +17,7 @@ const menu = [
 const tipos = ["nota", "tarea", "evento", "ingreso", "gasto", "cobrar", "pagar", "compra", "venta"] as const;
 type Tipo = typeof tipos[number];
 const tipoLabel: Record<Tipo, string> = { nota: "Nota", tarea: "Tarea", evento: "Evento", ingreso: "Ingreso", gasto: "Gasto", cobrar: "Por cobrar", pagar: "Por pagar", compra: "Compra", venta: "Venta" };
+type Repeticion = "ninguna" | "diaria" | "semanal" | "mensual" | "anual";
 const pesos = (valor: number, moneda: string) => new Intl.NumberFormat("es-AR", { style: "currency", currency: moneda }).format(valor);
 const hoy = () => fechaClave(new Date());
 function fechaClave(fecha: Date) { return `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, "0")}-${String(fecha.getDate()).padStart(2, "0")}`; }
@@ -50,6 +51,7 @@ export default function OrganizadorPersonalPage() {
   const [mes, setMes] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [fecha, setFecha] = useState(hoy);
   const [tipo, setTipo] = useState<Tipo>("tarea");
+  const [repeticion, setRepeticion] = useState<Repeticion>("ninguna");
   const [editandoRegistro, setEditandoRegistro] = useState<Registro | null>(null);
   // Cerrada por defecto en todas las secciones; se abre solo por acción del usuario.
   const [cargaRapidaAbierta, setCargaRapidaAbierta] = useState(false);
@@ -81,9 +83,12 @@ export default function OrganizadorPersonalPage() {
   const [montoAbono, setMontoAbono] = useState<Record<string, string>>({});
 
   const cargar = useCallback(async () => {
+    // Actualiza los períodos futuros con seguridad ante reaperturas.
+    const { error: errorRepeticiones } = await supabase.rpc("op_generar_repeticiones");
+    if (errorRepeticiones) throw new Error(`No se pudieron actualizar las repeticiones: ${errorRepeticiones.message}`);
     const [p, r, a, s] = await Promise.all([
       supabase.from("op_personas").select("id,nombre,telefono,whatsapp,direccion,notas").order("nombre"),
-      supabase.from("op_registros").select("id,tipo,titulo,descripcion,categoria,fecha,hora,vencimiento,persona_id,suscripcion_id,importe,moneda,completado").order("fecha", { ascending: false }).limit(1500),
+      supabase.from("op_registros").select("id,tipo,titulo,descripcion,categoria,fecha,hora,vencimiento,persona_id,suscripcion_id,importe,moneda,completado,repeticion,serie_id,periodo,anulado,fecha_liquidacion").eq("anulado", false).order("fecha", { ascending: false }).limit(5000),
       supabase.from("op_abonos").select("id,registro_id,fecha,importe,descripcion").order("fecha", { ascending: false }).limit(2000),
       supabase.from("op_suscripciones").select("id,nombre,importe,moneda,frecuencia,proximo_vencimiento,medio_pago,renovacion_automatica,activa").order("proximo_vencimiento"),
     ]);
@@ -155,13 +160,14 @@ export default function OrganizadorPersonalPage() {
   }
   function cancelarEdicionRegistro() {
     setEditandoRegistro(null);
-    setTipo("tarea"); setTitulo(""); setDescripcion(""); setCategoria("Personal");
+    setTipo("tarea"); setRepeticion("ninguna"); setTitulo(""); setDescripcion(""); setCategoria("Personal");
     setFecha(hoy()); setVencimiento(""); setPersonaId(""); setImporte(""); setMoneda("ARS");
   }
   function editarRegistro(r: Registro) {
     setCargaRapidaAbierta(true);
     setEditandoRegistro(r);
     setTipo(r.tipo as Tipo);
+    setRepeticion(r.repeticion as Repeticion || "ninguna");
     setTitulo(r.titulo);
     setDescripcion(r.descripcion || "");
     setCategoria(r.categoria);
@@ -183,6 +189,9 @@ export default function OrganizadorPersonalPage() {
       const monto = numeroSeguro(importe);
       if (!titulo.trim()) throw new Error("Ingresá un título.");
       if (requiereImporte && (!importe.trim() || !Number.isFinite(monto))) throw new Error("Ingresá un importe válido.");
+      if (editandoRegistro && editandoRegistro.serie_id === editandoRegistro.id && (fecha !== editandoRegistro.fecha || vencimiento !== (editandoRegistro.vencimiento || ""))) {
+        throw new Error("Para evitar cuotas duplicadas, la fecha original de una serie recurrente no se cambia desde aquí. Podés editar las cuotas por separado o crear una serie nueva.");
+      }
       if (editandoRegistro) {
         // Las deudas con abonos no pueden cambiar de naturaleza ni bajar por debajo de lo cobrado/pagado.
         const abonado = abonos.filter(a => a.registro_id === editandoRegistro.id).reduce((n, a) => n + Number(a.importe), 0);
@@ -196,7 +205,7 @@ export default function OrganizadorPersonalPage() {
         if (err) throw err;
         if (!data) throw new Error("No se pudo confirmar la actualización del registro.");
       } else {
-        const { error: err } = await supabase.from("op_registros").insert(datos);
+        const { error: err } = await supabase.from("op_registros").insert({ ...datos, repeticion });
         if (err) throw err;
       }
       cancelarEdicionRegistro();
@@ -262,10 +271,16 @@ export default function OrganizadorPersonalPage() {
       return;
     }
     const cantidadAbonos = abonos.filter(a => a.registro_id === r.id).length;
-    const advertencia = cantidadAbonos ? `\nATENCIÓN: también se borrarán ${cantidadAbonos} abono(s) asociados y se perderá su historial.` : "";
+    if (cantidadAbonos > 0) {
+      window.alert("Este registro ya tiene pagos o cobros parciales. No se puede eliminar mientras tenga abonos: así protegemos el historial de la caja. Primero necesitamos una función de anulación controlada.");
+      return;
+    }
+    const advertencia = r.serie_id === r.id ? "\nEsto detiene la generación de nuevas repeticiones. Las cuotas futuras ya creadas se conservan para no perder compromisos." : "";
     if (!window.confirm(`¿Eliminar definitivamente ${tipoLabel[r.tipo as Tipo] || "registro"} «${r.titulo}»?${advertencia}\nEsta acción no se puede deshacer.`)) return;
     await ejecutar(async () => {
-      const { data, error: err } = await supabase.from("op_registros").delete().eq("id", r.id).select("id").maybeSingle();
+      const { data, error: err } = r.serie_id
+        ? await supabase.from("op_registros").update({ anulado: true, ...(r.serie_id === r.id ? { repeticion: "ninguna" } : {}) }).eq("id", r.id).select("id").maybeSingle()
+        : await supabase.from("op_registros").delete().eq("id", r.id).select("id").maybeSingle();
       if (err) throw err;
       if (!data) throw new Error("No se pudo confirmar la eliminación del registro.");
       if (editandoRegistro?.id === r.id) { cancelarEdicionRegistro(); setCargaRapidaAbierta(false); }
@@ -299,9 +314,17 @@ export default function OrganizadorPersonalPage() {
       setMontoAbono(actual => ({ ...actual, [r.id]: "" }));
     }, r.tipo === "cobrar" ? "Cobro guardado: se sumó a los ingresos del mes correspondiente y bajó la deuda." : "Pago guardado: se sumó a los egresos del mes correspondiente y bajó la deuda.");
   }
+  async function detenerRepeticion(r: Registro) {
+    if (ocupado || r.serie_id !== r.id || r.repeticion === "ninguna") return;
+    if (!window.confirm(`¿Detener las próximas repeticiones de «${r.titulo}»?\nLas cuotas futuras sin pagos se cancelarán. Los abonos, períodos anteriores y movimientos de caja se conservan.`)) return;
+    await ejecutar(async () => {
+      const { error: err } = await supabase.rpc("op_detener_repeticion", { p_serie_id: r.id });
+      if (err) throw err;
+    }, "Repetición detenida. Se conservó el historial y se cancelaron las cuotas futuras sin movimientos.");
+  }
   async function alternarCompletado(r: Registro) {
     await ejecutar(async () => {
-      const { error: err } = await supabase.from("op_registros").update({ completado: !r.completado }).eq("id", r.id);
+      const { error: err } = await supabase.from("op_registros").update({ completado: !r.completado, fecha_liquidacion: !r.completado && r.serie_id && ["ingreso", "gasto", "venta", "compra"].includes(r.tipo) ? hoy() : null }).eq("id", r.id);
       if (err) throw err;
     }, "Estado actualizado.");
   }
@@ -331,10 +354,10 @@ export default function OrganizadorPersonalPage() {
   // sin crear un segundo registro que duplicaría el ingreso o egreso.
   const movimientosCaja = useMemo(() => {
     const directos = registros
-      .filter(r => r.moneda === "ARS" && ["ingreso", "venta", "gasto", "compra"].includes(r.tipo))
+      .filter(r => r.moneda === "ARS" && ["ingreso", "venta", "gasto", "compra"].includes(r.tipo) && (!r.serie_id || r.completado))
       .map(r => ({
         id: `registro-${r.id}`,
-        fecha: r.fecha,
+        fecha: r.fecha_liquidacion || r.fecha,
         titulo: r.titulo,
         importe: Number(r.importe || 0),
         clase: ["ingreso", "venta"].includes(r.tipo) ? "ingreso" : "egreso",
@@ -360,9 +383,12 @@ export default function OrganizadorPersonalPage() {
   const gastos = movimientosMes.filter(m => m.clase === "egreso").reduce((total, m) => total + m.importe, 0);
   const cobrar = deudas.filter(r => r.tipo === "cobrar");
   const pagar = deudas.filter(r => r.tipo === "pagar");
+  const acumuladoVencido = (clase: "cobrar" | "pagar") =>
+    deudas.filter(r => r.tipo === clase && r.moneda === "ARS" && (r.vencimiento || r.fecha) <= hoy())
+      .reduce((sum, r) => sum + pendiente(r), 0);
   function listadoDeudas(items: Registro[]) {
     return items.length ? items.map(r => <article key={r.id} onDoubleClick={e => { if (!ocupado && !(e.target as HTMLElement).closest("button, input")) editarRegistro(r); }} title="Doble clic sobre la deuda para editarla" className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50 p-3 hover:bg-indigo-50">
-      <div className="flex items-start justify-between gap-2"><div><p className="text-sm font-bold">{r.titulo}</p><p className="text-xs text-slate-500">{personas.find(p => p.id === r.persona_id)?.nombre || "Sin persona asignada"} · {fechaVisible(r.vencimiento || r.fecha)}</p></div><span className="text-sm font-black">{pesos(pendiente(r), r.moneda)}</span></div>
+      <div className="flex items-start justify-between gap-2"><div><p className="text-sm font-bold">{r.titulo}</p><p className="text-xs text-slate-500">{personas.find(p => p.id === r.persona_id)?.nombre || "Sin persona asignada"} · {fechaVisible(r.vencimiento || r.fecha)}</p></div><div className="text-right"><span className="text-sm font-black">{pesos(pendiente(r), r.moneda)}</span>{(r.vencimiento || r.fecha) > hoy() && <p className="text-xs font-semibold text-indigo-700">Próximo vencimiento</p>}</div></div>
       <p className="mt-1 text-xs text-slate-500">Original: {pesos(Number(r.importe), r.moneda)} · Abonado: {pesos(totalAbonado(r.id), r.moneda)}</p>
       <div className="mt-2 flex gap-2"><input aria-label={`Importe a abonar en ${r.titulo}`} type="number" min="0.01" step="0.01" placeholder="Abono" value={montoAbono[r.id] || ""} onChange={e => setMontoAbono(v => ({ ...v, [r.id]: e.target.value }))} className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2 py-1.5 text-sm"/><button type="button" disabled={ocupado} onClick={() => void registrarAbono(r)} className="rounded-lg bg-indigo-700 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50">Registrar</button><button type="button" disabled={ocupado} onClick={() => void eliminarRegistro(r)} className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-bold text-red-700 disabled:opacity-50">🗑️ Eliminar</button></div>
     </article>) : <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">No hay pendientes registrados.</p>;
@@ -423,15 +449,21 @@ export default function OrganizadorPersonalPage() {
               })}
             </div>
           </section>}
-          {seccion !== "Fechas de pago de suscripciones" && <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="text-xl font-black">Control general</h2><p className="text-xs text-slate-500">Movimientos de {new Intl.DateTimeFormat("es-AR", { month: "long", year: "numeric" }).format(new Date())} en ARS. Incluye cobros y pagos parciales de deudas según su fecha real; crear una deuda no mueve la caja. No equivale a saldo bancario.</p><div className="mt-4 grid gap-3 sm:grid-cols-3">{[{ t: "Ingresos ARS", v: ingresos, c: "text-green-700" }, { t: "Egresos ARS", v: gastos, c: "text-red-700" }, { t: "Diferencia ARS", v: ingresos-gastos, c: "text-indigo-700" }].map(x => <div key={x.t} className="rounded-xl bg-slate-50 p-3"><p className="text-xs font-bold text-slate-500">{x.t}</p><p className={`mt-2 text-xl font-black ${x.c}`}>{pesos(x.v, "ARS")}</p></div>)}</div><div className="mt-3 grid gap-3 sm:grid-cols-2"><div className="rounded-xl border p-3"><h3 className="mb-3 font-bold">🤝 Por cobrar</h3><div className="space-y-2">{listadoDeudas(cobrar)}</div></div><div className="rounded-xl border p-3"><h3 className="mb-3 font-bold">💳 Por pagar</h3><div className="space-y-2">{listadoDeudas(pagar)}</div></div></div><div className="mt-4 rounded-xl border border-slate-200 p-3"><h3 className="text-sm font-black">Movimientos de caja del mes</h3><div className="mt-2 max-h-64 space-y-2 overflow-y-auto">{movimientosMes.length ? movimientosMes.map(m => <div key={m.id} className="flex items-start justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2 text-sm"><div><p className="font-semibold">{m.titulo}</p><p className="text-xs text-slate-500">{m.origen} · {fechaVisible(m.fecha)}</p></div><span className={`shrink-0 font-black ${m.clase === "ingreso" ? "text-green-700" : "text-red-700"}`}>{m.clase === "ingreso" ? "+" : "−"}{pesos(m.importe, "ARS")}</span></div>) : <p className="text-sm text-slate-500">Todavía no hay movimientos de caja registrados este mes.</p>}</div></div></section>}
+          {seccion !== "Fechas de pago de suscripciones" && <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="text-xl font-black">Control general</h2><p className="text-xs text-slate-500">Movimientos de {new Intl.DateTimeFormat("es-AR", { month: "long", year: "numeric" }).format(new Date())} en ARS. Incluye cobros y pagos parciales de deudas según su fecha real; crear una deuda no mueve la caja. No equivale a saldo bancario.</p><div className="mt-4 grid gap-3 sm:grid-cols-3">{[{ t: "Ingresos ARS", v: ingresos, c: "text-green-700" }, { t: "Egresos ARS", v: gastos, c: "text-red-700" }, { t: "Diferencia ARS", v: ingresos-gastos, c: "text-indigo-700" }].map(x => <div key={x.t} className="rounded-xl bg-slate-50 p-3"><p className="text-xs font-bold text-slate-500">{x.t}</p><p className={`mt-2 text-xl font-black ${x.c}`}>{pesos(x.v, "ARS")}</p></div>)}</div><div className="mt-3 grid gap-3 sm:grid-cols-2"><div className="rounded-xl border p-3"><h3 className="mb-1 font-bold">🤝 Por cobrar</h3><p className="mb-3 text-xs text-slate-500">Acumulado pendiente hasta hoy (ARS): {pesos(acumuladoVencido("cobrar"), "ARS")}</p><div className="space-y-2">{listadoDeudas(cobrar)}</div></div><div className="rounded-xl border p-3"><h3 className="mb-1 font-bold">💳 Por pagar</h3><p className="mb-3 text-xs text-slate-500">Acumulado pendiente hasta hoy (ARS): {pesos(acumuladoVencido("pagar"), "ARS")}</p><div className="space-y-2">{listadoDeudas(pagar)}</div></div></div><div className="mt-4 rounded-xl border border-slate-200 p-3"><h3 className="text-sm font-black">Movimientos de caja del mes</h3><div className="mt-2 max-h-64 space-y-2 overflow-y-auto">{movimientosMes.length ? movimientosMes.map(m => <div key={m.id} className="flex items-start justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2 text-sm"><div><p className="font-semibold">{m.titulo}</p><p className="text-xs text-slate-500">{m.origen} · {fechaVisible(m.fecha)}</p></div><span className={`shrink-0 font-black ${m.clase === "ingreso" ? "text-green-700" : "text-red-700"}`}>{m.clase === "ingreso" ? "+" : "−"}{pesos(m.importe, "ARS")}</span></div>) : <p className="text-sm text-slate-500">Todavía no hay movimientos de caja registrados este mes.</p>}</div></div></section>}
           {seccion !== "Fechas de pago de suscripciones" && <section id="form-registro" className="scroll-mt-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><button type="button" aria-expanded={cargaRapidaAbierta} aria-controls="contenido-carga-rapida" onClick={() => setCargaRapidaAbierta(abierta => !abierta)} className="flex w-full items-center justify-between gap-3 text-left" ><span className="flex items-center gap-2 text-lg font-black"><span aria-hidden="true">➕</span>{editandoRegistro ? "Editar registro" : "Carga rápida"}</span><span className="rounded-lg bg-indigo-50 px-3 py-1.5 text-sm font-bold text-indigo-700">{cargaRapidaAbierta ? "▲ Cerrar" : "▼ Abrir"}</span></button>{cargaRapidaAbierta && <div id="contenido-carga-rapida"><p className="mt-3 text-sm text-slate-500">{editandoRegistro ? "Modificá los datos y guardá para actualizar el registro existente." : "Guardá actividades, notas, gastos o deudas en Supabase."}</p><form onSubmit={guardarRegistro} className="mt-4 grid gap-3 sm:grid-cols-2"><label className="text-sm font-semibold">Tipo<select value={tipo} onChange={e => setTipo(e.target.value as Tipo)} className="mt-1 w-full rounded-xl border p-3">{tipos.map(t => <option key={t} value={t}>{tipoLabel[t]}</option>)}</select></label><label className="text-sm font-semibold">Fecha<input required type="date" value={fecha} onChange={e => setFecha(e.target.value)} className="mt-1 w-full rounded-xl border p-3"/></label><label className="text-sm font-semibold sm:col-span-2">Título<input maxLength={220} required value={titulo} onChange={e => setTitulo(e.target.value)} placeholder="Ej.: Pago de reparación" className="mt-1 w-full rounded-xl border p-3"/></label><label className="text-sm font-semibold sm:col-span-2">Detalle<textarea value={descripcion} onChange={e => setDescripcion(e.target.value)} className="mt-1 w-full rounded-xl border p-3"/></label><label className="text-sm font-semibold">Categoría<select value={categoria} onChange={e => setCategoria(e.target.value)} className="mt-1 w-full rounded-xl border p-3"><option>Personal</option><option>El Remanso</option><option>ComerSyS</option><option>Otros</option></select></label><label className="text-sm font-semibold">Cliente
                 <select value={personaId} onChange={e => { if (e.target.value === "__agregar_cliente__") agregarClienteDesdeRegistro(); else setPersonaId(e.target.value); }} className="mt-1 w-full rounded-xl border p-3">
                   <option value="">Sin cliente</option>
                   {personas.map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}
                   <option value="__agregar_cliente__">➕ Agregar cliente</option>
                 </select>
-              </label>{["ingreso", "gasto", "cobrar", "pagar", "compra", "venta"].includes(tipo) && <><label className="text-sm font-semibold">Importe<input required type="number" min="0" step="0.01" value={importe} onChange={e => setImporte(e.target.value)} className="mt-1 w-full rounded-xl border p-3"/></label><label className="text-sm font-semibold">Moneda<select value={moneda} onChange={e => setMoneda(e.target.value as "ARS" | "USD")} className="mt-1 w-full rounded-xl border p-3"><option>ARS</option><option>USD</option></select></label></>}<label className="text-sm font-semibold">Vencimiento (opcional)<input type="date" value={vencimiento} onChange={e => setVencimiento(e.target.value)} className="mt-1 w-full rounded-xl border p-3"/></label><button disabled={ocupado} className="self-end rounded-xl bg-indigo-700 px-4 py-3 font-bold text-white disabled:opacity-50">{editandoRegistro ? "Guardar cambios" : "Guardar registro"}</button>{editandoRegistro && <button type="button" disabled={ocupado} onClick={cancelarEdicionRegistro} className="self-end rounded-xl border border-slate-300 px-4 py-3 font-bold">Cancelar edición</button>}</form></div>}</section>}
-          {seccion !== "Fechas de pago de suscripciones" && <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="text-lg font-black">Registros recientes</h2><div className="mt-3 space-y-2">{registros.filter(r => seccion === "Inicio" || seccion === "Clientes" || seccion === "Fechas de pago de suscripciones" || (seccion === "Por cobrar" ? r.tipo === "cobrar" : seccion === "Por pagar" ? r.tipo === "pagar" : seccion === "Ingresos" ? r.tipo === "ingreso" : seccion === "Gastos" ? r.tipo === "gasto" : seccion === "Tareas" ? r.tipo === "tarea" : seccion === "Eventos" ? r.tipo === "evento" : seccion === "Notas" ? r.tipo === "nota" : true)).slice(0, 20).map(r => <div key={r.id} onDoubleClick={e => { if (!ocupado && !(e.target as HTMLElement).closest("button")) editarRegistro(r); }} title="Doble clic para editar registro" className="flex cursor-pointer flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 p-3 hover:bg-indigo-50"><div><p className="font-bold">{r.titulo}</p><p className="text-xs text-slate-500">{tipoLabel[r.tipo as Tipo] || r.tipo} · {fechaVisible(r.fecha)} · {r.categoria}{r.importe !== null ? ` · ${pesos(Number(r.importe), r.moneda)}` : ""}</p></div><div className="flex flex-wrap items-center gap-2"><button type="button" disabled={ocupado} onClick={() => editarRegistro(r)} className="rounded-lg border border-indigo-300 bg-white px-3 py-2 text-xs font-bold text-indigo-700">✏️ Editar</button><button type="button" disabled={ocupado} onClick={() => void eliminarRegistro(r)} className="rounded-lg border border-red-300 bg-white px-3 py-2 text-xs font-bold text-red-700 disabled:opacity-50">🗑️ Eliminar</button>{["nota", "tarea", "evento"].includes(r.tipo) && <button type="button" disabled={ocupado} onClick={() => void alternarCompletado(r)} className="rounded-lg border px-3 py-2 text-xs">{r.completado ? "Reabrir" : "Completar"}</button>}</div></div>)}{registros.length === 0 && <p className="text-sm text-slate-500">Todavía no hay registros.</p>}</div></section>}
+              </label>{["ingreso", "gasto", "cobrar", "pagar", "compra", "venta"].includes(tipo) && <><label className="text-sm font-semibold">Importe<input required type="number" min="0" step="0.01" value={importe} onChange={e => setImporte(e.target.value)} className="mt-1 w-full rounded-xl border p-3"/></label><label className="text-sm font-semibold">Moneda<select value={moneda} onChange={e => setMoneda(e.target.value as "ARS" | "USD")} className="mt-1 w-full rounded-xl border p-3"><option>ARS</option><option>USD</option></select></label></>}<label className="text-sm font-semibold">Vencimiento (opcional)<input type="date" value={vencimiento} onChange={e => setVencimiento(e.target.value)} className="mt-1 w-full rounded-xl border p-3"/></label><label className="text-sm font-semibold">Repetir
+                <select value={repeticion} disabled={Boolean(editandoRegistro)} onChange={e => setRepeticion(e.target.value as Repeticion)} className="mt-1 w-full rounded-xl border p-3">
+                  <option value="ninguna">No repetir</option><option value="diaria">Diariamente</option><option value="semanal">Semanalmente</option><option value="mensual">Mensualmente</option><option value="anual">Anualmente</option>
+                </select>
+                {editandoRegistro && <span className="mt-1 block text-xs text-slate-500">La frecuencia se define al crear; esta edición modifica solo este registro.</span>}
+                {!editandoRegistro && repeticion !== "ninguna" && <span className="mt-1 block text-xs text-slate-500">Cada período genera un pendiente independiente. Las cuotas impagas se acumulan; los movimientos de caja solo cuentan al cobrar o pagar.</span>}
+              </label><button disabled={ocupado} className="self-end rounded-xl bg-indigo-700 px-4 py-3 font-bold text-white disabled:opacity-50">{editandoRegistro ? "Guardar cambios" : "Guardar registro"}</button>{editandoRegistro && <button type="button" disabled={ocupado} onClick={cancelarEdicionRegistro} className="self-end rounded-xl border border-slate-300 px-4 py-3 font-bold">Cancelar edición</button>}</form></div>}</section>}
+          {seccion !== "Fechas de pago de suscripciones" && <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="text-lg font-black">Registros recientes</h2><div className="mt-3 space-y-2">{registros.filter(r => (!r.serie_id || r.fecha <= hoy()) && (seccion === "Inicio" || seccion === "Clientes" || seccion === "Fechas de pago de suscripciones" || (seccion === "Por cobrar" ? r.tipo === "cobrar" : seccion === "Por pagar" ? r.tipo === "pagar" : seccion === "Ingresos" ? r.tipo === "ingreso" : seccion === "Gastos" ? r.tipo === "gasto" : seccion === "Tareas" ? r.tipo === "tarea" : seccion === "Eventos" ? r.tipo === "evento" : seccion === "Notas" ? r.tipo === "nota" : true))).slice(0, 20).map(r => <div key={r.id} onDoubleClick={e => { if (!ocupado && !(e.target as HTMLElement).closest("button")) editarRegistro(r); }} title="Doble clic para editar registro" className="flex cursor-pointer flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 p-3 hover:bg-indigo-50"><div><p className="font-bold">{r.titulo}</p><p className="text-xs text-slate-500">{tipoLabel[r.tipo as Tipo] || r.tipo} · {fechaVisible(r.fecha)} · {r.categoria}{r.serie_id ? " · 🔁 Recurrente" : ""}{r.importe !== null ? ` · ${pesos(Number(r.importe), r.moneda)}` : ""}</p></div><div className="flex flex-wrap items-center gap-2"><button type="button" disabled={ocupado} onClick={() => editarRegistro(r)} className="rounded-lg border border-indigo-300 bg-white px-3 py-2 text-xs font-bold text-indigo-700">✏️ Editar</button><button type="button" disabled={ocupado} onClick={() => void eliminarRegistro(r)} className="rounded-lg border border-red-300 bg-white px-3 py-2 text-xs font-bold text-red-700 disabled:opacity-50">🗑️ Eliminar</button>{(["nota", "tarea", "evento"].includes(r.tipo) || (r.serie_id && ["ingreso", "gasto", "venta", "compra"].includes(r.tipo))) && <button type="button" disabled={ocupado} onClick={() => void alternarCompletado(r)} className="rounded-lg border px-3 py-2 text-xs">{r.completado ? "Reabrir" : r.serie_id && ["ingreso", "venta"].includes(r.tipo) ? "Registrar cobro" : r.serie_id && ["gasto", "compra"].includes(r.tipo) ? "Registrar pago" : "Completar"}</button>}{r.serie_id === r.id && r.repeticion !== "ninguna" && <button type="button" disabled={ocupado} onClick={() => void detenerRepeticion(r)} className="rounded-lg border border-amber-400 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800">Detener repetición</button>}</div></div>)}{registros.length === 0 && <p className="text-sm text-slate-500">Todavía no hay registros.</p>}</div></section>}
         </section>
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><div className="flex items-center justify-between gap-2"><h2 className="text-lg font-black capitalize">{new Intl.DateTimeFormat("es-AR", { month: "long", year: "numeric" }).format(mes)}</h2><div><button aria-label="Mes anterior" onClick={() => setMes(m => new Date(m.getFullYear(), m.getMonth()-1,1))} className="rounded-lg bg-slate-100 px-3 py-2">‹</button><button aria-label="Mes siguiente" onClick={() => setMes(m => new Date(m.getFullYear(), m.getMonth()+1,1))} className="ml-1 rounded-lg bg-slate-100 px-3 py-2">›</button></div></div><div className="mt-4 grid grid-cols-7 gap-1 text-center">{["L", "M", "M", "J", "V", "S", "D"].map((d,i) => <div key={i} className="py-2 text-xs font-bold text-slate-400">{d}</div>)}{dias.map((d,i) => d ? <button title={(porFecha.get(d) || []).join("\n") || "Sin actividades"} key={d} onClick={() => { setFecha(d); setSeccion("Inicio"); }} className={`relative aspect-square rounded-lg text-sm font-bold hover:bg-indigo-100 ${fecha === d ? "bg-indigo-700 text-white" : ""}`}>{Number(d.slice(-2))}{porFecha.has(d) && <span aria-label="Tiene actividades" className={`absolute bottom-1 left-1/2 h-1.5 w-1.5 -translate-x-1/2 rounded-full ${fecha===d ? "bg-white" : "bg-indigo-600"}`}/>}</button> : <div key={`vacio-${i}`}/>)}</div><div className="mt-4 rounded-xl !bg-indigo-50 p-4 !text-slate-900"><h3 className="font-bold !text-slate-900">{fechaVisible(fecha)}</h3><div className="mt-2 space-y-1">{(porFecha.get(fecha) || []).map((t,i) => <p key={i} className="text-sm !text-slate-900">• {t}</p>)}{!porFecha.has(fecha) && <p className="text-sm !text-slate-600">Sin actividades.</p>}</div><p className="mt-3 text-xs !text-slate-700">Elegí un día y usá Carga rápida para agregar una actividad. Pasá el mouse sobre un día marcado para ver su resumen.</p></div></section>
       </div>
