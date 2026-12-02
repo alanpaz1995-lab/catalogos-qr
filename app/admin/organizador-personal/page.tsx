@@ -1,235 +1,209 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { supabase } from "@/lib/supabase";
 
-type EstadoAcceso = "verificando" | "autorizado" | "denegado";
-type TipoActividad = "Tarea" | "Evento" | "Pago" | "Compra" | "Venta" | "Nota";
-
-const diasSemana = ["L", "M", "M", "J", "V", "S", "D"];
-const opciones: { etiqueta: string; icono: string }[] = [
-  { etiqueta: "Inicio", icono: "🏠" },
-  { etiqueta: "Alertas", icono: "🔔" },
-  { etiqueta: "Tareas", icono: "✅" },
-  { etiqueta: "Eventos", icono: "📅" },
-  { etiqueta: "Notas", icono: "📝" },
-  { etiqueta: "Ingresos", icono: "📈" },
-  { etiqueta: "Gastos", icono: "📉" },
-  { etiqueta: "Por cobrar", icono: "🤝" },
-  { etiqueta: "Por pagar", icono: "💳" },
-  { etiqueta: "Clientes", icono: "👥" },
-  { etiqueta: "Fechas de pago de suscripciones", icono: "🔁" },
-];
-
-function claveDia(fecha: Date) {
-  const y = fecha.getFullYear();
-  const m = String(fecha.getMonth() + 1).padStart(2, "0");
-  const d = String(fecha.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
+type Persona = { id: string; nombre: string; telefono: string | null; whatsapp: string | null; direccion: string | null; notas: string | null };
+type Registro = { id: string; tipo: string; titulo: string; descripcion: string | null; categoria: string; fecha: string; hora: string | null; vencimiento: string | null; persona_id: string | null; importe: number | null; moneda: "ARS" | "USD"; completado: boolean };
+type Abono = { id: string; registro_id: string; fecha: string; importe: number; descripcion: string | null };
+type Suscripcion = { id: string; nombre: string; importe: number; moneda: "ARS" | "USD"; frecuencia: string; proximo_vencimiento: string; medio_pago: string | null; renovacion_automatica: boolean; activa: boolean };
+type Estado = "verificando" | "autorizado" | "denegado";
+const menu = [
+  ["Inicio", "🏠"], ["Alertas", "🔔"], ["Tareas", "✅"], ["Eventos", "📅"], ["Notas", "📝"],
+  ["Ingresos", "📈"], ["Gastos", "📉"], ["Por cobrar", "🤝"], ["Por pagar", "💳"],
+  ["Clientes", "👥"], ["Fechas de pago de suscripciones", "🔁"],
+] as const;
+const tipos = ["nota", "tarea", "evento", "ingreso", "gasto", "cobrar", "pagar", "compra", "venta"] as const;
+type Tipo = typeof tipos[number];
+const tipoLabel: Record<Tipo, string> = { nota: "Nota", tarea: "Tarea", evento: "Evento", ingreso: "Ingreso", gasto: "Gasto", cobrar: "Por cobrar", pagar: "Por pagar", compra: "Compra", venta: "Venta" };
+const pesos = (valor: number, moneda: string) => new Intl.NumberFormat("es-AR", { style: "currency", currency: moneda }).format(valor);
+const hoy = () => fechaClave(new Date());
+function fechaClave(fecha: Date) { return `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, "0")}-${String(fecha.getDate()).padStart(2, "0")}`; }
+function fechaVisible(fecha: string) { return new Intl.DateTimeFormat("es-AR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" }).format(new Date(`${fecha}T12:00:00Z`)); }
+function errorTexto(err: unknown) { return err instanceof Error ? err.message : "Ocurrió un error. Volvé a intentar."; }
+function numeroSeguro(texto: string) { const n = Number(texto); return Number.isFinite(n) && n >= 0 ? n : NaN; }
 
 export default function OrganizadorPersonalPage() {
-  const [estadoAcceso, setEstadoAcceso] = useState<EstadoAcceso>("verificando");
-  const [mensajeError, setMensajeError] = useState("");
-  const [mesVisible, setMesVisible] = useState(() => {
-    const hoy = new Date();
-    return new Date(hoy.getFullYear(), hoy.getMonth(), 1);
-  });
-  const [fechaElegida, setFechaElegida] = useState(() => claveDia(new Date()));
-  const [tipoElegido, setTipoElegido] = useState<TipoActividad | null>(null);
-  const [seccionActiva, setSeccionActiva] = useState("Inicio");
+  const [estado, setEstado] = useState<Estado>("verificando");
+  const [errorAcceso, setErrorAcceso] = useState("");
+  const [error, setError] = useState("");
+  const [aviso, setAviso] = useState("");
+  const [ocupado, setOcupado] = useState(false);
+  const [seccion, setSeccion] = useState("Inicio");
+  const [personas, setPersonas] = useState<Persona[]>([]);
+  const [registros, setRegistros] = useState<Registro[]>([]);
+  const [abonos, setAbonos] = useState<Abono[]>([]);
+  const [suscripciones, setSuscripciones] = useState<Suscripcion[]>([]);
+  const [mes, setMes] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+  const [fecha, setFecha] = useState(hoy);
+  const [tipo, setTipo] = useState<Tipo>("tarea");
+  const [titulo, setTitulo] = useState("");
+  const [descripcion, setDescripcion] = useState("");
+  const [categoria, setCategoria] = useState("Personal");
+  const [importe, setImporte] = useState("");
+  const [moneda, setMoneda] = useState<"ARS" | "USD">("ARS");
+  const [personaId, setPersonaId] = useState("");
+  const [vencimiento, setVencimiento] = useState("");
+  const [nombrePersona, setNombrePersona] = useState("");
+  const [telefonoPersona, setTelefonoPersona] = useState("");
+  const [whatsappPersona, setWhatsappPersona] = useState("");
+  const [direccionPersona, setDireccionPersona] = useState("");
+  const [notasPersona, setNotasPersona] = useState("");
+  const [editandoPersona, setEditandoPersona] = useState<string | null>(null);
+  const [nombreSuscripcion, setNombreSuscripcion] = useState("");
+  const [importeSuscripcion, setImporteSuscripcion] = useState("");
+  const [monedaSuscripcion, setMonedaSuscripcion] = useState<"ARS" | "USD">("ARS");
+  const [fechaSuscripcion, setFechaSuscripcion] = useState(hoy);
+  const [frecuenciaSuscripcion, setFrecuenciaSuscripcion] = useState("mensual");
+  const [medioPago, setMedioPago] = useState("");
+  const [renovacion, setRenovacion] = useState(true);
+  const [montoAbono, setMontoAbono] = useState<Record<string, string>>({});
 
-  useEffect(() => {
-    let activo = true;
-    async function comprobar() {
-      try {
-        const { data: { session }, error } = await supabase.auth.getSession();
-        if (error || !session?.access_token) throw new Error("Iniciá sesión para ingresar.");
-        const respuesta = await fetch("/api/empresa/dashboard", {
-          headers: { Authorization: `Bearer ${session.access_token}` },
-          cache: "no-store",
-        });
-        const datos: { ok?: boolean; empresa?: { id?: number } } = await respuesta.json();
-        if (!respuesta.ok || datos.ok !== true || datos.empresa?.id !== 1) {
-          throw new Error("Este módulo es privado y no está disponible para esta cuenta.");
-        }
-        if (activo) setEstadoAcceso("autorizado");
-      } catch (error) {
-        if (activo) {
-          setMensajeError(error instanceof Error ? error.message : "No se pudo verificar el acceso.");
-          setEstadoAcceso("denegado");
-        }
-      }
-    }
-    void comprobar();
-    return () => { activo = false; };
+  const cargar = useCallback(async () => {
+    const [p, r, a, s] = await Promise.all([
+      supabase.from("op_personas").select("id,nombre,telefono,whatsapp,direccion,notas").order("nombre"),
+      supabase.from("op_registros").select("id,tipo,titulo,descripcion,categoria,fecha,hora,vencimiento,persona_id,importe,moneda,completado").order("fecha", { ascending: false }).limit(1500),
+      supabase.from("op_abonos").select("id,registro_id,fecha,importe,descripcion").order("fecha", { ascending: false }).limit(2000),
+      supabase.from("op_suscripciones").select("id,nombre,importe,moneda,frecuencia,proximo_vencimiento,medio_pago,renovacion_automatica,activa").order("proximo_vencimiento"),
+    ]);
+    const fallo = p.error || r.error || a.error || s.error;
+    if (fallo) throw new Error(fallo.message);
+    setPersonas((p.data || []) as Persona[]);
+    setRegistros((r.data || []) as Registro[]);
+    setAbonos((a.data || []) as Abono[]);
+    setSuscripciones((s.data || []) as Suscripcion[]);
   }, []);
 
-  const calendario = useMemo(() => {
-    const primerDia = new Date(mesVisible.getFullYear(), mesVisible.getMonth(), 1);
-    const espacioInicial = (primerDia.getDay() + 6) % 7;
-    const cantidadDias = new Date(mesVisible.getFullYear(), mesVisible.getMonth() + 1, 0).getDate();
-    const celdas: Array<{ clave: string; dia: number } | null> = Array.from({ length: espacioInicial }, () => null);
-    for (let dia = 1; dia <= cantidadDias; dia++) {
-      const fecha = new Date(mesVisible.getFullYear(), mesVisible.getMonth(), dia);
-      celdas.push({ clave: claveDia(fecha), dia });
+  useEffect(() => {
+    let vivo = true;
+    async function iniciar() {
+      try {
+        const { data: { session }, error: errSesion } = await supabase.auth.getSession();
+        if (errSesion || !session?.access_token || !session.user) throw new Error("Iniciá sesión para ingresar.");
+        const resp = await fetch("/api/empresa/dashboard", { headers: { Authorization: `Bearer ${session.access_token}` }, cache: "no-store" });
+        const json: { ok?: boolean; empresa?: { id?: number } } = await resp.json();
+        if (!resp.ok || json.ok !== true || json.empresa?.id !== 1) throw new Error("Esta sección está reservada para tu cuenta privada.");
+        const acceso = await supabase.from("op_accesos").select("habilitado").eq("usuario_id", session.user.id).maybeSingle();
+        if (acceso.error || acceso.data?.habilitado !== true) throw new Error("Tu usuario no está habilitado para el Organizador Personal.");
+        await cargar();
+        if (vivo) setEstado("autorizado");
+      } catch (err) { if (vivo) { setErrorAcceso(errorTexto(err)); setEstado("denegado"); } }
     }
-    return celdas;
-  }, [mesVisible]);
+    void iniciar();
+    return () => { vivo = false; };
+  }, [cargar]);
 
-  const cambiarMes = (pasos: number) => {
-    setMesVisible((actual) => new Date(actual.getFullYear(), actual.getMonth() + pasos, 1));
-    setTipoElegido(null);
-  };
-
-  if (estadoAcceso === "verificando") {
-    return <main className="min-h-screen bg-slate-50 p-10 text-center text-slate-600">Verificando acceso al Organizador Personal...</main>;
+  async function ejecutar(accion: () => Promise<void>, exito: string) {
+    setOcupado(true); setError(""); setAviso("");
+    try { await accion(); await cargar(); setAviso(exito); }
+    catch (err) { setError(errorTexto(err)); }
+    finally { setOcupado(false); }
   }
-  if (estadoAcceso === "denegado") {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
-        <section className="max-w-lg rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-          <h1 className="text-2xl font-bold text-slate-900">Acceso restringido</h1>
-          <p className="mt-3 text-slate-600">{mensajeError}</p>
-          <Link href="/admin" className="mt-6 inline-block rounded-xl bg-slate-900 px-5 py-3 font-bold text-white">Volver al panel</Link>
+
+  async function guardarPersona(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    await ejecutar(async () => {
+      const datos = { nombre: nombrePersona.trim(), telefono: telefonoPersona.trim() || null, whatsapp: whatsappPersona.trim() || null, direccion: direccionPersona.trim() || null, notas: notasPersona.trim() || null };
+      if (!datos.nombre) throw new Error("Ingresá el nombre.");
+      const q = editandoPersona ? supabase.from("op_personas").update(datos).eq("id", editandoPersona) : supabase.from("op_personas").insert(datos);
+      const { error: err } = await q;
+      if (err) throw err;
+      setEditandoPersona(null); setNombrePersona(""); setTelefonoPersona(""); setWhatsappPersona(""); setDireccionPersona(""); setNotasPersona("");
+    }, editandoPersona ? "Cliente actualizado." : "Cliente guardado.");
+  }
+  function editarPersona(persona: Persona) {
+    setEditandoPersona(persona.id); setNombrePersona(persona.nombre); setTelefonoPersona(persona.telefono || ""); setWhatsappPersona(persona.whatsapp || ""); setDireccionPersona(persona.direccion || ""); setNotasPersona(persona.notas || "");
+    setSeccion("Clientes");
+  }
+  async function guardarRegistro(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    await ejecutar(async () => {
+      const requiereImporte = ["ingreso", "gasto", "cobrar", "pagar", "compra", "venta"].includes(tipo);
+      const monto = numeroSeguro(importe);
+      if (!titulo.trim()) throw new Error("Ingresá un título.");
+      if (requiereImporte && (!importe.trim() || !Number.isFinite(monto))) throw new Error("Ingresá un importe válido.");
+      const { error: err } = await supabase.from("op_registros").insert({ tipo, titulo: titulo.trim(), descripcion: descripcion.trim() || null, categoria, fecha, vencimiento: vencimiento || null, persona_id: personaId || null, importe: requiereImporte ? monto : null, moneda });
+      if (err) throw err;
+      setTitulo(""); setDescripcion(""); setImporte(""); setVencimiento(""); setPersonaId("");
+    }, "Registro guardado correctamente.");
+  }
+  async function guardarSuscripcion(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    await ejecutar(async () => {
+      const monto = numeroSeguro(importeSuscripcion);
+      if (!nombreSuscripcion.trim() || !importeSuscripcion.trim() || !Number.isFinite(monto)) throw new Error("Completá nombre e importe válido.");
+      const { error: err } = await supabase.from("op_suscripciones").insert({ nombre: nombreSuscripcion.trim(), importe: monto, moneda: monedaSuscripcion, frecuencia: frecuenciaSuscripcion, proximo_vencimiento: fechaSuscripcion, medio_pago: medioPago.trim() || null, renovacion_automatica: renovacion });
+      if (err) throw err;
+      setNombreSuscripcion(""); setImporteSuscripcion(""); setMedioPago("");
+    }, "Suscripción guardada. Este registro no realiza pagos automáticos.");
+  }
+  const totalAbonado = useCallback((id: string) => abonos.filter(a => a.registro_id === id).reduce((sum, a) => sum + Number(a.importe), 0), [abonos]);
+  const pendiente = useCallback((r: Registro) => Math.max(0, Number(r.importe || 0) - totalAbonado(r.id)), [totalAbonado]);
+  async function registrarAbono(r: Registro) {
+    await ejecutar(async () => {
+      const valor = numeroSeguro(montoAbono[r.id] || "");
+      if (!Number.isFinite(valor) || valor <= 0 || valor > pendiente(r)) throw new Error("El abono debe ser mayor que cero y no superar el saldo pendiente.");
+      const { error: err } = await supabase.from("op_abonos").insert({ registro_id: r.id, importe: valor, fecha: hoy() });
+      if (err) throw err;
+      setMontoAbono(actual => ({ ...actual, [r.id]: "" }));
+    }, "Abono guardado y saldo actualizado.");
+  }
+  async function alternarCompletado(r: Registro) {
+    await ejecutar(async () => {
+      const { error: err } = await supabase.from("op_registros").update({ completado: !r.completado }).eq("id", r.id);
+      if (err) throw err;
+    }, "Estado actualizado.");
+  }
+  async function alternarSuscripcion(s: Suscripcion) {
+    await ejecutar(async () => {
+      const { error: err } = await supabase.from("op_suscripciones").update({ activa: !s.activa }).eq("id", s.id);
+      if (err) throw err;
+    }, "Suscripción actualizada.");
+  }
+
+  const deudas = useMemo(() => registros.filter(r => (r.tipo === "cobrar" || r.tipo === "pagar") && pendiente(r) > 0).sort((a, b) => (a.vencimiento || a.fecha).localeCompare(b.vencimiento || b.fecha)), [registros, pendiente]);
+  const proximas = useMemo(() => [
+    ...registros.filter(r => !r.completado && !["ingreso", "gasto", "compra", "venta"].includes(r.tipo) && (r.tipo !== "cobrar" && r.tipo !== "pagar" || pendiente(r) > 0)).map(r => ({ id: r.id, fecha: r.vencimiento || r.fecha, texto: r.titulo, tipo: tipoLabel[r.tipo as Tipo] || r.tipo })),
+    ...suscripciones.filter(s => s.activa).map(s => ({ id: s.id, fecha: s.proximo_vencimiento, texto: s.nombre, tipo: "Suscripción" })),
+  ].filter(item => item.fecha).sort((a, b) => a.fecha.localeCompare(b.fecha)).slice(0, 30), [registros, suscripciones, pendiente]);
+  const porFecha = useMemo(() => {
+    const mapa = new Map<string, string[]>();
+    for (const r of registros) { const key = r.vencimiento || r.fecha; mapa.set(key, [...(mapa.get(key) || []), `${tipoLabel[r.tipo as Tipo] || r.tipo}: ${r.titulo}`]); }
+    for (const s of suscripciones.filter(x => x.activa)) mapa.set(s.proximo_vencimiento, [...(mapa.get(s.proximo_vencimiento) || []), `Suscripción: ${s.nombre}`]);
+    return mapa;
+  }, [registros, suscripciones]);
+  const dias = useMemo(() => { const primero = (new Date(mes.getFullYear(), mes.getMonth(), 1).getDay() + 6) % 7; const cantidad = new Date(mes.getFullYear(), mes.getMonth() + 1, 0).getDate(); return [...Array.from({ length: primero }, () => null as string | null), ...Array.from({ length: cantidad }, (_, i) => fechaClave(new Date(mes.getFullYear(), mes.getMonth(), i + 1)))]; }, [mes]);
+  const ingresos = registros.filter(r => r.tipo === "ingreso" || r.tipo === "venta").reduce((n, r) => n + (r.moneda === "ARS" ? Number(r.importe || 0) : 0), 0);
+  const gastos = registros.filter(r => r.tipo === "gasto" || r.tipo === "compra").reduce((n, r) => n + (r.moneda === "ARS" ? Number(r.importe || 0) : 0), 0);
+  const cobrar = deudas.filter(r => r.tipo === "cobrar");
+  const pagar = deudas.filter(r => r.tipo === "pagar");
+  function listadoDeudas(items: Registro[]) {
+    return items.length ? items.map(r => <article key={r.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+      <div className="flex items-start justify-between gap-2"><div><p className="text-sm font-bold">{r.titulo}</p><p className="text-xs text-slate-500">{personas.find(p => p.id === r.persona_id)?.nombre || "Sin persona asignada"} · {fechaVisible(r.vencimiento || r.fecha)}</p></div><span className="text-sm font-black">{pesos(pendiente(r), r.moneda)}</span></div>
+      <p className="mt-1 text-xs text-slate-500">Original: {pesos(Number(r.importe), r.moneda)} · Abonado: {pesos(totalAbonado(r.id), r.moneda)}</p>
+      <div className="mt-2 flex gap-2"><input aria-label={`Importe a abonar en ${r.titulo}`} type="number" min="0.01" step="0.01" placeholder="Abono" value={montoAbono[r.id] || ""} onChange={e => setMontoAbono(v => ({ ...v, [r.id]: e.target.value }))} className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2 py-1.5 text-sm"/><button type="button" disabled={ocupado} onClick={() => void registrarAbono(r)} className="rounded-lg bg-indigo-700 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50">Registrar</button></div>
+    </article>) : <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">No hay pendientes registrados.</p>;
+  }
+
+  if (estado !== "autorizado") return <main className="min-h-screen bg-slate-100 p-10 text-center text-slate-800"><h1 className="text-xl font-bold">{estado === "verificando" ? "Verificando acceso al Organizador Personal..." : "Acceso restringido"}</h1><p className="mt-3">{errorAcceso}</p><Link className="mt-5 inline-block underline" href="/admin">Volver a ComerSyS</Link></main>;
+  return <main className="min-h-screen bg-slate-100 p-3 text-slate-900 sm:p-5 2xl:p-7">
+    <div className="mx-auto max-w-[2200px]">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-widest text-indigo-700">ComerSyS · Módulo privado</p><h1 className="text-2xl font-black sm:text-3xl">Organizador Personal</h1></div><Link href="/admin" className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold">← Volver a ComerSyS</Link></div>
+      {error && <div role="alert" className="mb-3 rounded-xl border border-red-300 bg-red-50 p-3 text-sm font-semibold text-red-700">{error}</div>}
+      {aviso && <div role="status" className="mb-3 rounded-xl border border-green-300 bg-green-50 p-3 text-sm font-semibold text-green-800">{aviso}</div>}
+      <div className="grid gap-4 xl:grid-cols-[175px_240px_minmax(0,1fr)_340px] 2xl:grid-cols-[200px_280px_minmax(0,1fr)_390px]">
+        <aside className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><h2 className="mb-3 text-sm font-black uppercase text-slate-500">Panel principal</h2><nav className="space-y-1">{menu.map(([etiqueta, icono]) => <button key={etiqueta} type="button" onClick={() => setSeccion(etiqueta)} className={`flex w-full items-center gap-2 rounded-xl px-3 py-3 text-left text-sm font-semibold ${seccion === etiqueta ? "bg-indigo-100 text-indigo-900" : "text-slate-600 hover:bg-slate-100"}`}><span>{icono}</span><span>{etiqueta}</span></button>)}</nav></aside>
+        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><h2 className="text-lg font-black">🔔 Próximas alertas</h2><p className="mt-1 text-xs text-slate-500">Vencimientos y tareas por fecha, con vencidos primero.</p><div className="mt-4 space-y-2">{proximas.length ? proximas.slice(0, 15).map(a => <div key={`${a.tipo}-${a.id}`} className={`rounded-xl border p-3 text-sm ${a.fecha < hoy() ? "border-red-200 bg-red-50" : "border-slate-200 bg-slate-50"}`}><p className="font-bold">{a.texto}</p><p className="text-xs text-slate-500">{a.tipo} · {fechaVisible(a.fecha)}{a.fecha < hoy() ? " · Vencido" : ""}</p></div>) : <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">No hay alertas cargadas.</p>}</div></section>
+        <section className="min-w-0 space-y-4">
+          {seccion === "Clientes" && <section className="rounded-2xl bg-white p-5 shadow-sm"><h2 className="text-xl font-black">👥 Clientes y personas</h2><form onSubmit={guardarPersona} className="mt-4 grid gap-2 sm:grid-cols-2"><input required maxLength={160} placeholder="Nombre y apellido *" value={nombrePersona} onChange={e => setNombrePersona(e.target.value)} className="rounded-xl border p-3"/><input placeholder="Teléfono" value={telefonoPersona} onChange={e => setTelefonoPersona(e.target.value)} className="rounded-xl border p-3"/><input placeholder="WhatsApp" value={whatsappPersona} onChange={e => setWhatsappPersona(e.target.value)} className="rounded-xl border p-3"/><input placeholder="Dirección" value={direccionPersona} onChange={e => setDireccionPersona(e.target.value)} className="rounded-xl border p-3"/><textarea placeholder="Observaciones" value={notasPersona} onChange={e => setNotasPersona(e.target.value)} className="rounded-xl border p-3 sm:col-span-2"/><button disabled={ocupado} className="rounded-xl bg-indigo-700 px-4 py-3 font-bold text-white disabled:opacity-50">{editandoPersona ? "Guardar cambios" : "Agregar persona"}</button>{editandoPersona && <button type="button" onClick={() => { setEditandoPersona(null); setNombrePersona(""); setTelefonoPersona(""); setWhatsappPersona(""); setDireccionPersona(""); setNotasPersona(""); }} className="rounded-xl border px-4 py-3">Cancelar edición</button>}</form><div className="mt-4 space-y-2">{personas.map(p => <div key={p.id} className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 p-3"><div><p className="font-bold">{p.nombre}</p><p className="text-xs text-slate-500">{p.telefono || p.whatsapp || "Sin teléfono"}</p></div><button onClick={() => editarPersona(p)} className="rounded-lg border px-3 py-2 text-sm">Editar</button></div>)}{!personas.length && <p className="text-sm text-slate-500">Todavía no hay personas cargadas.</p>}</div></section>}
+          {seccion === "Fechas de pago de suscripciones" && <section className="rounded-2xl bg-white p-5 shadow-sm"><h2 className="text-xl font-black">🔁 Fechas de pago de suscripciones</h2><p className="text-sm text-slate-500">Recordatorios personales: no se realizan cobros automáticos.</p><form onSubmit={guardarSuscripcion} className="mt-4 grid gap-2 sm:grid-cols-2"><input required placeholder="Servicio *" value={nombreSuscripcion} onChange={e => setNombreSuscripcion(e.target.value)} className="rounded-xl border p-3"/><input required type="number" min="0" step="0.01" placeholder="Importe *" value={importeSuscripcion} onChange={e => setImporteSuscripcion(e.target.value)} className="rounded-xl border p-3"/><select value={monedaSuscripcion} onChange={e => setMonedaSuscripcion(e.target.value as "ARS" | "USD")} className="rounded-xl border p-3"><option>ARS</option><option>USD</option></select><input aria-label="Próximo vencimiento" type="date" required value={fechaSuscripcion} onChange={e => setFechaSuscripcion(e.target.value)} className="rounded-xl border p-3"/><select value={frecuenciaSuscripcion} onChange={e => setFrecuenciaSuscripcion(e.target.value)} className="rounded-xl border p-3"><option value="mensual">Mensual</option><option value="anual">Anual</option><option value="semanal">Semanal</option><option value="personalizada">Personalizada</option></select><input placeholder="Medio de pago" value={medioPago} onChange={e => setMedioPago(e.target.value)} className="rounded-xl border p-3"/><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={renovacion} onChange={e => setRenovacion(e.target.checked)}/>Renovación automática del servicio</label><button disabled={ocupado} className="rounded-xl bg-indigo-700 p-3 font-bold text-white disabled:opacity-50">Agregar suscripción</button></form><div className="mt-5 grid gap-2 sm:grid-cols-2">{(["ARS", "USD"] as const).map(m => <div key={m} className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Equivalente mensual estimado ({m})</p><p className="font-black">{pesos(suscripciones.filter(s => s.activa && s.moneda === m).reduce((n,s) => n + Number(s.importe) * (s.frecuencia === "anual" ? 1/12 : s.frecuencia === "semanal" ? 52/12 : s.frecuencia === "mensual" ? 1 : 0), 0), m)}</p></div>)}</div><div className="mt-4 space-y-2">{suscripciones.map(s => <div key={s.id} className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 p-3"><div><p className="font-bold">{s.nombre} · {pesos(Number(s.importe), s.moneda)}</p><p className="text-xs text-slate-500">{s.frecuencia} · vence {fechaVisible(s.proximo_vencimiento)} · {s.activa ? "Activa" : "Inactiva"}</p></div><button disabled={ocupado} onClick={() => void alternarSuscripcion(s)} className="rounded-lg border px-3 py-2 text-xs">{s.activa ? "Desactivar" : "Activar"}</button></div>)}</div></section>}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="text-xl font-black">Control general</h2><p className="text-xs text-slate-500">Ingresos y egresos en ARS registrados; importes en USD y deudas pendientes se muestran aparte. No equivale a saldo bancario.</p><div className="mt-4 grid gap-3 sm:grid-cols-3">{[{ t: "Ingresos ARS", v: ingresos, c: "text-green-700" }, { t: "Egresos ARS", v: gastos, c: "text-red-700" }, { t: "Diferencia ARS", v: ingresos-gastos, c: "text-indigo-700" }].map(x => <div key={x.t} className="rounded-xl bg-slate-50 p-3"><p className="text-xs font-bold text-slate-500">{x.t}</p><p className={`mt-2 text-xl font-black ${x.c}`}>{pesos(x.v, "ARS")}</p></div>)}</div><div className="mt-3 grid gap-3 sm:grid-cols-2"><div className="rounded-xl border p-3"><h3 className="mb-3 font-bold">🤝 Por cobrar</h3><div className="space-y-2">{listadoDeudas(cobrar)}</div></div><div className="rounded-xl border p-3"><h3 className="mb-3 font-bold">💳 Por pagar</h3><div className="space-y-2">{listadoDeudas(pagar)}</div></div></div></section>
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="text-lg font-black">Carga rápida</h2><p className="text-sm text-slate-500">Guardá actividades, notas, gastos o deudas en Supabase.</p><form onSubmit={guardarRegistro} className="mt-4 grid gap-3 sm:grid-cols-2"><label className="text-sm font-semibold">Tipo<select value={tipo} onChange={e => setTipo(e.target.value as Tipo)} className="mt-1 w-full rounded-xl border p-3">{tipos.map(t => <option key={t} value={t}>{tipoLabel[t]}</option>)}</select></label><label className="text-sm font-semibold">Fecha<input required type="date" value={fecha} onChange={e => setFecha(e.target.value)} className="mt-1 w-full rounded-xl border p-3"/></label><label className="text-sm font-semibold sm:col-span-2">Título<input maxLength={220} required value={titulo} onChange={e => setTitulo(e.target.value)} placeholder="Ej.: Pago de reparación" className="mt-1 w-full rounded-xl border p-3"/></label><label className="text-sm font-semibold sm:col-span-2">Detalle<textarea value={descripcion} onChange={e => setDescripcion(e.target.value)} className="mt-1 w-full rounded-xl border p-3"/></label><label className="text-sm font-semibold">Categoría<select value={categoria} onChange={e => setCategoria(e.target.value)} className="mt-1 w-full rounded-xl border p-3"><option>Personal</option><option>El Remanso</option><option>ComerSyS</option><option>Otros</option></select></label><label className="text-sm font-semibold">Persona<select value={personaId} onChange={e => setPersonaId(e.target.value)} className="mt-1 w-full rounded-xl border p-3"><option value="">Sin persona</option>{personas.map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}</select></label>{["ingreso", "gasto", "cobrar", "pagar", "compra", "venta"].includes(tipo) && <><label className="text-sm font-semibold">Importe<input required type="number" min="0" step="0.01" value={importe} onChange={e => setImporte(e.target.value)} className="mt-1 w-full rounded-xl border p-3"/></label><label className="text-sm font-semibold">Moneda<select value={moneda} onChange={e => setMoneda(e.target.value as "ARS" | "USD")} className="mt-1 w-full rounded-xl border p-3"><option>ARS</option><option>USD</option></select></label></>}<label className="text-sm font-semibold">Vencimiento (opcional)<input type="date" value={vencimiento} onChange={e => setVencimiento(e.target.value)} className="mt-1 w-full rounded-xl border p-3"/></label><button disabled={ocupado} className="self-end rounded-xl bg-indigo-700 px-4 py-3 font-bold text-white disabled:opacity-50">Guardar registro</button></form></section>
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="text-lg font-black">Registros recientes</h2><div className="mt-3 space-y-2">{registros.filter(r => seccion === "Inicio" || seccion === "Clientes" || seccion === "Fechas de pago de suscripciones" || (seccion === "Por cobrar" ? r.tipo === "cobrar" : seccion === "Por pagar" ? r.tipo === "pagar" : seccion === "Ingresos" ? r.tipo === "ingreso" : seccion === "Gastos" ? r.tipo === "gasto" : seccion === "Tareas" ? r.tipo === "tarea" : seccion === "Eventos" ? r.tipo === "evento" : seccion === "Notas" ? r.tipo === "nota" : true)).slice(0, 20).map(r => <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 p-3"><div><p className="font-bold">{r.titulo}</p><p className="text-xs text-slate-500">{tipoLabel[r.tipo as Tipo] || r.tipo} · {fechaVisible(r.fecha)} · {r.categoria}{r.importe !== null ? ` · ${pesos(Number(r.importe), r.moneda)}` : ""}</p></div>{["nota", "tarea", "evento"].includes(r.tipo) && <button disabled={ocupado} onClick={() => void alternarCompletado(r)} className="rounded-lg border px-3 py-2 text-xs">{r.completado ? "Reabrir" : "Completar"}</button>}</div>)}{registros.length === 0 && <p className="text-sm text-slate-500">Todavía no hay registros.</p>}</div></section>
         </section>
-      </main>
-    );
-  }
-
-  const tituloMes = new Intl.DateTimeFormat("es-AR", { month: "long", year: "numeric" }).format(mesVisible);
-  const fechaTexto = new Intl.DateTimeFormat("es-AR", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${fechaElegida}T12:00:00Z`));
-
-  return (
-    <main className="min-h-screen bg-slate-100 p-3 text-slate-900 sm:p-5 2xl:p-7">
-      <div className="mx-auto max-w-[2200px]">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-widest text-indigo-700">ComerSyS · Módulo privado</p>
-            <h1 className="text-2xl font-black sm:text-3xl">Organizador Personal</h1>
-          </div>
-          <Link href="/admin" className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold hover:bg-slate-50">← Volver a ComerSyS</Link>
-        </div>
-
-        <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          Segunda etapa: navegación y secciones de clientes, cobros, pagos y suscripciones. Los datos todavía no se guardan; falta implementar la base privada y la autorización del servidor.
-        </p>
-
-        <div className="grid gap-4 xl:grid-cols-[175px_240px_minmax(0,1fr)_340px] 2xl:grid-cols-[200px_280px_minmax(0,1fr)_390px]">
-          <aside className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <h2 className="mb-3 text-sm font-black uppercase tracking-wide text-slate-500">Panel principal</h2>
-            <nav className="space-y-1">
-              {opciones.map(({ etiqueta, icono }) => (
-                <button key={etiqueta} type="button" onClick={() => setSeccionActiva(etiqueta)} aria-current={seccionActiva === etiqueta ? "page" : undefined}
-                  className={`flex w-full items-center gap-2 rounded-xl px-3 py-3 text-left text-sm font-semibold transition hover:bg-indigo-50 ${seccionActiva === etiqueta ? "bg-indigo-50 text-indigo-800" : "text-slate-600"}`}>
-                  <span aria-hidden="true">{icono}</span><span>{etiqueta}</span>
-                </button>
-              ))}
-            </nav>
-          </aside>
-
-          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <h2 className="text-lg font-black">🔔 Próximas alertas</h2>
-            <p className="mt-1 text-xs text-slate-500">Vencimientos, tareas y eventos por orden de fecha</p>
-            <div className="mt-5 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-5 text-center text-sm text-slate-500">
-              Tus alertas aparecerán acá cuando activemos el guardado de datos.
-            </div>
-          </section>
-
-          <section className="min-w-0 space-y-4">
-            {seccionActiva !== "Inicio" && (
-              <div className="rounded-2xl border border-indigo-200 bg-indigo-50 p-5 shadow-sm">
-                <h2 className="text-xl font-black text-indigo-950">{seccionActiva}</h2>
-                {seccionActiva === "Clientes" ? (
-                  <>
-                    <p className="mt-2 text-sm text-indigo-900">Acá vas a tener tu agenda de personas y clientes, con sus datos de contacto y el historial de lo que te deben o les debés.</p>
-                    <p className="mt-4 rounded-xl bg-white p-4 text-sm text-slate-600">Todavía no hay clientes registrados en el organizador. El formulario y el guardado privado se incorporarán en la siguiente etapa.</p>
-                  </>
-                ) : seccionActiva === "Fechas de pago de suscripciones" ? (
-                  <>
-                    <p className="mt-2 text-sm text-indigo-900">Control de servicios recurrentes: importe, moneda, fecha de renovación, frecuencia, medio de pago y renovación automática.</p>
-                    <div className="mt-4 grid gap-2 sm:grid-cols-2">
-                      <div className="rounded-xl bg-white p-4"><p className="text-xs font-semibold text-slate-500">Total mensual en pesos</p><p className="mt-2 text-lg font-bold text-slate-800">Sin datos</p></div>
-                      <div className="rounded-xl bg-white p-4"><p className="text-xs font-semibold text-slate-500">Total mensual en dólares</p><p className="mt-2 text-lg font-bold text-slate-800">Sin datos</p></div>
-                    </div>
-                    <p className="mt-3 rounded-xl bg-white p-4 text-sm text-slate-600">Todavía no hay suscripciones cargadas. Cuando habilitemos el guardado, se mostrarán por próximo vencimiento y se conectarán con las alertas y el calendario.</p>
-                  </>
-                ) : (
-                  <p className="mt-2 text-sm text-indigo-900">Seleccionaste {seccionActiva}. Esta sección se conectará con los registros reales del organizador en una próxima etapa.</p>
-                )}
-              </div>
-            )}
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-              <h2 className="text-xl font-black">Control general</h2>
-              <p className="mt-1 text-sm text-slate-500">Notas, eventos, movimientos y compromisos</p>
-              <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                {[{ t: "Ingresos", v: "$ —", c: "text-emerald-700" }, { t: "Egresos", v: "$ —", c: "text-rose-700" }, { t: "Saldo disponible", v: "$ —", c: "text-indigo-700" }].map(item => (
-                  <div key={item.t} className="rounded-xl bg-slate-50 p-4">
-                    <p className="text-xs font-bold text-slate-500">{item.t}</p>
-                    <p className={`mt-2 text-xl font-black ${item.c}`}>{item.v}</p>
-                  </div>
-                ))}
-              </div>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                <div className="rounded-xl border border-slate-200 p-4">
-                  <h3 className="font-bold">🤝 Por cobrar</h3>
-                  <p className="mt-1 text-xs text-slate-500">Pendientes ordenados por vencimiento más próximo.</p>
-                  <div className="mt-3 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-sm text-slate-500">No hay cobros registrados todavía.</div>
-                </div>
-                <div className="rounded-xl border border-slate-200 p-4">
-                  <h3 className="font-bold">💳 Por pagar</h3>
-                  <p className="mt-1 text-xs text-slate-500">Deudas y cuotas pendientes, con vencidas primero.</p>
-                  <div className="mt-3 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-sm text-slate-500">No hay pagos pendientes registrados todavía.</div>
-                </div>
-              </div>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-              <h2 className="text-lg font-black">Carga rápida</h2>
-              <p className="mt-1 text-sm text-slate-500">Desde acá vas a registrar una nota, evento, ingreso, gasto o deuda.</p>
-              <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {["📝 Nota", "📅 Evento", "✅ Tarea", "📈 Ingreso", "📉 Gasto", "💳 Deuda"].map(texto => (
-                  <div key={texto} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-center text-sm font-bold text-slate-600">{texto}</div>
-                ))}
-              </div>
-              <p className="mt-3 text-xs text-slate-500">Los formularios y el guardado se habilitarán en la siguiente etapa.</p>
-            </div>
-          </section>
-
-          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-lg font-black capitalize">{tituloMes}</h2>
-              <div className="flex gap-1">
-                <button type="button" onClick={() => cambiarMes(-1)} aria-label="Mes anterior" className="rounded-lg bg-slate-100 px-3 py-2 font-bold hover:bg-slate-200">‹</button>
-                <button type="button" onClick={() => cambiarMes(1)} aria-label="Mes siguiente" className="rounded-lg bg-slate-100 px-3 py-2 font-bold hover:bg-slate-200">›</button>
-              </div>
-            </div>
-            <div className="mt-4 grid grid-cols-7 gap-1 text-center">
-              {diasSemana.map((dia, idx) => <div key={idx} className="py-2 text-xs font-bold text-slate-400">{dia}</div>)}
-              {calendario.map((celda, idx) => (
-                celda ? (
-                  <button key={celda.clave} type="button" title={`${celda.dia}: sin actividades registradas`} onClick={() => { setFechaElegida(celda.clave); setTipoElegido(null); }}
-                    className={`group relative aspect-square rounded-lg text-sm font-semibold transition hover:bg-indigo-100 ${fechaElegida === celda.clave ? "bg-indigo-700 text-white hover:bg-indigo-800" : "text-slate-700"}`}>
-                    {celda.dia}
-                  </button>
-                ) : <div key={`vacio-${idx}`} />
-              ))}
-            </div>
-            <div className="mt-5 rounded-xl border border-indigo-100 bg-indigo-50 p-4">
-              <p className="text-xs font-bold uppercase text-indigo-700">Fecha seleccionada</p>
-              <p className="mt-1 font-black capitalize">{fechaTexto}</p>
-              <p className="mt-2 text-xs text-slate-600">¿Qué querés registrar en esta fecha?</p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {(["Tarea", "Evento", "Pago", "Compra", "Venta", "Nota"] as TipoActividad[]).map(tipo => (
-                  <button type="button" key={tipo} onClick={() => setTipoElegido(tipo)} className={`rounded-lg border px-3 py-2 text-xs font-bold ${tipoElegido === tipo ? "border-indigo-700 bg-indigo-700 text-white" : "border-indigo-200 bg-white text-indigo-800"}`}>{tipo}</button>
-                ))}
-              </div>
-              {tipoElegido && <p className="mt-3 text-xs font-semibold text-indigo-800">Seleccionaste «{tipoElegido}» para esta fecha. El formulario se implementará en la siguiente etapa.</p>}
-            </div>
-            <p className="mt-3 text-xs text-slate-500">Cuando haya actividades, los días estarán marcados y mostrarán un resumen flotante al pasar el mouse.</p>
-          </section>
-        </div>
+        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><div className="flex items-center justify-between gap-2"><h2 className="text-lg font-black capitalize">{new Intl.DateTimeFormat("es-AR", { month: "long", year: "numeric" }).format(mes)}</h2><div><button aria-label="Mes anterior" onClick={() => setMes(m => new Date(m.getFullYear(), m.getMonth()-1,1))} className="rounded-lg bg-slate-100 px-3 py-2">‹</button><button aria-label="Mes siguiente" onClick={() => setMes(m => new Date(m.getFullYear(), m.getMonth()+1,1))} className="ml-1 rounded-lg bg-slate-100 px-3 py-2">›</button></div></div><div className="mt-4 grid grid-cols-7 gap-1 text-center">{["L", "M", "M", "J", "V", "S", "D"].map((d,i) => <div key={i} className="py-2 text-xs font-bold text-slate-400">{d}</div>)}{dias.map((d,i) => d ? <button title={(porFecha.get(d) || []).join("\n") || "Sin actividades"} key={d} onClick={() => { setFecha(d); setSeccion("Inicio"); }} className={`relative aspect-square rounded-lg text-sm font-bold hover:bg-indigo-100 ${fecha === d ? "bg-indigo-700 text-white" : ""}`}>{Number(d.slice(-2))}{porFecha.has(d) && <span aria-label="Tiene actividades" className={`absolute bottom-1 left-1/2 h-1.5 w-1.5 -translate-x-1/2 rounded-full ${fecha===d ? "bg-white" : "bg-indigo-600"}`}/>}</button> : <div key={`vacio-${i}`}/>)}</div><div className="mt-4 rounded-xl bg-indigo-50 p-4"><h3 className="font-bold">{fechaVisible(fecha)}</h3><div className="mt-2 space-y-1">{(porFecha.get(fecha) || []).map((t,i) => <p key={i} className="text-sm">• {t}</p>)}{!porFecha.has(fecha) && <p className="text-sm text-slate-500">Sin actividades.</p>}</div><p className="mt-3 text-xs text-slate-600">Elegí un día y usá Carga rápida para agregar una actividad. Pasá el mouse sobre un día marcado para ver su resumen.</p></div></section>
       </div>
-    </main>
-  );
+    </div>
+  </main>;
 }
