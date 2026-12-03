@@ -9,6 +9,7 @@ type Registro = { id: string; tipo: string; titulo: string; descripcion: string 
 type Abono = { id: string; registro_id: string; fecha: string; importe: number; descripcion: string | null };
 type Suscripcion = { id: string; nombre: string; importe: number; moneda: "ARS" | "USD"; frecuencia: string; proximo_vencimiento: string; medio_pago: string | null; renovacion_automatica: boolean; activa: boolean };
 type Estado = "verificando" | "autorizado" | "denegado";
+type CotizacionOficial = { venta: number; fechaActualizacion: string; fuente: string };
 const menu = [
   ["Inicio", "🏠"], ["Alertas", "🔔"], ["Tareas", "✅"], ["Eventos", "📅"], ["Notas", "📝"],
   ["Ingresos", "📈"], ["Gastos", "📉"], ["Por cobrar", "🤝"], ["Por pagar", "💳"],
@@ -81,6 +82,35 @@ export default function OrganizadorPersonalPage() {
   const [importePagoArs, setImportePagoArs] = useState("");
   const [proximoPersonalizado, setProximoPersonalizado] = useState("");
   const [montoAbono, setMontoAbono] = useState<Record<string, string>>({});
+  const [cotizacion, setCotizacion] = useState<CotizacionOficial | null>(null);
+  const [consultandoCotizacion, setConsultandoCotizacion] = useState(false);
+  const [errorCotizacion, setErrorCotizacion] = useState("");
+
+  const cargarCotizacion = useCallback(async (senal?: AbortSignal) => {
+    setConsultandoCotizacion(true);
+    setErrorCotizacion("");
+    try {
+      const respuesta = await fetch("/api/organizador-personal/cotizacion", { signal: senal, cache: "no-store" });
+      const datos: { venta?: number; fechaActualizacion?: string; fuente?: string; error?: string } = await respuesta.json();
+      if (!respuesta.ok || typeof datos.venta !== "number" || !Number.isFinite(datos.venta) || datos.venta <= 0 ||
+          typeof datos.fechaActualizacion !== "string" || typeof datos.fuente !== "string") {
+        throw new Error(datos.error || "No se pudo consultar el dólar oficial.");
+      }
+      if (!senal?.aborted) setCotizacion({ venta: datos.venta, fechaActualizacion: datos.fechaActualizacion, fuente: datos.fuente });
+    } catch (err) {
+      if (!senal?.aborted) { setCotizacion(null); setErrorCotizacion(errorTexto(err)); }
+    } finally {
+      if (!senal?.aborted) setConsultandoCotizacion(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (estado !== "autorizado" || seccion !== "Fechas de pago de suscripciones") return;
+    const controlador = new AbortController();
+    void cargarCotizacion(controlador.signal);
+    return () => controlador.abort();
+  }, [estado, seccion, cargarCotizacion]);
+
 
   const cargar = useCallback(async () => {
     // Actualiza los períodos futuros con seguridad ante reaperturas.
@@ -418,7 +448,18 @@ export default function OrganizadorPersonalPage() {
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={renovacion} onChange={e => setRenovacion(e.target.checked)} />Renovación automática del servicio</label>
               <button disabled={ocupado} className="rounded-xl bg-indigo-700 p-3 font-bold text-white disabled:opacity-50">Agregar suscripción</button>
             </form>
-            <h3 className="mt-6 text-lg font-bold">Tus suscripciones y próximos pagos</h3>
+             <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-3 !text-slate-900">
+               <div>
+                 <p className="text-sm font-bold !text-slate-900">Dólar oficial · cotización vendedora</p>
+                 {cotizacion ? <>
+                   <p className="mt-1 text-lg font-black !text-slate-900">US$ 1 = {pesos(cotizacion.venta, "ARS")}</p>
+                   <p className="text-xs !text-slate-700">Fuente: {cotizacion.fuente} · Actualizado: {Number.isFinite(new Date(cotizacion.fechaActualizacion).getTime()) ? new Intl.DateTimeFormat("es-AR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Argentina/Buenos_Aires" }).format(new Date(cotizacion.fechaActualizacion)) : "Fecha no disponible"}</p>
+                 </> : <p className="mt-1 text-xs !text-slate-700">{consultandoCotizacion ? "Consultando cotización..." : errorCotizacion || "Cotización no disponible"}</p>}
+                 <p className="mt-1 text-xs !text-slate-700">Estimación informativa: puede diferir del importe final de tu tarjeta.</p>
+               </div>
+               <button type="button" disabled={consultandoCotizacion} onClick={() => void cargarCotizacion()} className="rounded-lg border border-indigo-300 bg-white px-3 py-2 text-xs font-bold text-indigo-800 disabled:opacity-50">↻ Actualizar cotización</button>
+             </div>
+             <h3 className="mt-6 text-lg font-bold">Tus suscripciones y próximos pagos</h3>
             <div className="mt-3 space-y-3">
               {suscripciones.length === 0 && <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">Todavía no cargaste suscripciones.</p>}
               {suscripciones.map(s => {
@@ -428,6 +469,7 @@ export default function OrganizadorPersonalPage() {
                 return <article key={s.id} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div><p className="font-black">{s.nombre} · {pesos(Number(s.importe), s.moneda)}</p>
+                       {s.moneda === "USD" && <p className="mt-1 text-sm font-semibold text-emerald-700">{cotizacion ? `≈ ${pesos(Number(s.importe) * cotizacion.venta, "ARS")} (oficial vendedor)` : "Equivalente ARS: cotización no disponible"}</p>}
                       <p className="mt-1 text-sm text-slate-600">{s.frecuencia} · Próximo vencimiento: <strong>{fechaVisible(s.proximo_vencimiento)}</strong>{s.proximo_vencimiento < hoy() && s.activa ? " · Vencida" : ""}</p>
                       <p className="text-xs text-slate-500">{s.medio_pago || "Medio de pago no indicado"} · {s.activa ? "Activa" : "Inactiva"}</p>
                       {historial.length > 0 && <p className="mt-1 text-xs text-emerald-700">Último pago: {fechaVisible(historial[0].fecha)} · {pesos(Number(historial[0].importe || 0), "ARS")}</p>}
