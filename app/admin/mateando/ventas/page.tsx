@@ -47,6 +47,7 @@ export default function MateandoVentasPage() {
   const [monto, setMonto] = useState("");
   const [observaciones, setObservaciones] = useState("");
   const [guardando, setGuardando] = useState(false);
+  const [eliminandoId, setEliminandoId] = useState<string | null>(null);
 
   useEffect(() => {
     let activo = true;
@@ -144,6 +145,30 @@ export default function MateandoVentasPage() {
     } finally { setGuardando(false); }
   }
 
+  async function eliminarVenta(v: VentaVista) {
+    if (guardando || eliminandoId) return;
+    const confirmado = window.confirm(
+      `¿Eliminar definitivamente la venta de ${v.cantidad} × ${v.nombre_producto} por ${ars(Number(v.total_venta))}?\n\n` +
+      `También se eliminarán sus ${v.pagos.length} entrega(s) registrada(s). ` +
+      `Los importes dejarán de sumar en Ventas y Ganancias.\n\n` +
+      `Esta acción no se puede deshacer. Las ventas ya liquidadas no se pueden eliminar.`
+    );
+    if (!confirmado) return;
+    setEliminandoId(v.id);
+    setError(""); setMensaje("");
+    try {
+      const { error: errorEliminar } = await supabase.rpc("mateando_eliminar_venta", {
+        p_venta_id: v.id,
+      });
+      if (errorEliminar) throw errorEliminar;
+      if (ventaAbierta === v.id) setVentaAbierta(null);
+      await cargar();
+      setMensaje(`Venta de ${v.cantidad} × ${v.nombre_producto} eliminada correctamente.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "No se pudo eliminar la venta.");
+    } finally { setEliminandoId(null); }
+  }
+
   if (estado !== "autorizado") return (
     <main className="flex min-h-screen items-center justify-center bg-[#080b11] p-5 text-white">
       <div className="max-w-lg rounded-2xl border border-white/15 bg-[#151b26] p-8 text-center">
@@ -212,7 +237,10 @@ export default function MateandoVentasPage() {
                       <div><p className="text-xs text-slate-400">Entregó</p><b className="text-emerald-300">{ars(v.cobrado)}</b></div>
                       <div><p className="text-xs text-slate-400">Saldo pendiente</p><b className="text-amber-300">{ars(v.saldo)}</b></div>
                     </div>
-                    <button type="button" onClick={() => abrir(v.id)} disabled={guardando} className="mt-4 rounded-xl border border-white/20 px-4 py-2 text-xs font-bold hover:bg-white/10 disabled:opacity-50">{ventaAbierta === v.id ? "Cerrar detalles" : v.pagada ? "Ver entregas" : "Ver entregas / agregar pago"}</button>
+                    <div className="mt-4 flex flex-wrap items-center gap-2">
+                      <button type="button" onClick={() => abrir(v.id)} disabled={guardando || !!eliminandoId} className="rounded-xl border border-white/20 px-4 py-2 text-xs font-bold hover:bg-white/10 disabled:opacity-50">{ventaAbierta === v.id ? "Cerrar detalles" : v.pagada ? "Ver entregas" : "Ver entregas / agregar pago"}</button>
+                      <button type="button" onClick={() => void eliminarVenta(v)} disabled={guardando || !!eliminandoId} className="rounded-xl border border-red-500/40 px-4 py-2 text-xs font-bold text-red-300 hover:bg-red-500/10 disabled:opacity-50">{eliminandoId === v.id ? "Eliminando..." : "Eliminar venta"}</button>
+                    </div>
                     {ventaAbierta === v.id && (
                       <div className="mt-4 rounded-xl border border-white/10 bg-slate-900 p-4">
                         <h3 className="text-sm font-black">Entregas registradas</h3>
