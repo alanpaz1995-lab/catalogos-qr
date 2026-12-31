@@ -646,16 +646,16 @@ export default function CatalogoExternoPublicoPage() {
         {productosVisibles.length === 0 ? (
           <div className="mt-8 rounded-2xl bg-white p-10 text-center text-slate-500">No se encontraron productos.</div>
         ) : (
-          <div className="mt-4 grid grid-cols-3 gap-2 sm:mt-6 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
+          <div className="mt-3 grid grid-cols-3 gap-1.5 sm:mt-6 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
             {productosVisibles.map((producto) => {
               const nombreCategoria = categorias.find((cat) => cat.id === producto.categoria_id)?.nombre || "Sin categoría";
               const medios = mediosProducto(producto);
               const sinStock = producto.controlar_stock && producto.stock != null && producto.stock <= 0;
               return (
-                <article key={producto.id} className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm sm:rounded-2xl">
+                <article key={producto.id} className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm sm:rounded-2xl">
                    {medios.length > 0 ? (
                      <div>
-                       <button type="button" onClick={() => setImagenAmpliada({ medios, indice:0, nombre:producto.nombre })} aria-label={`Ver galería de ${producto.nombre}`} className="relative h-28 w-full overflow-hidden bg-slate-100 sm:h-56">
+                       <button type="button" onClick={() => setImagenAmpliada({ medios, indice:0, nombre:producto.nombre })} aria-label={`Ver galería de ${producto.nombre}`} className="relative h-24 w-full overflow-hidden bg-slate-100 sm:h-56">
                          {medios[0].tipo === "video" ? <video src={medios[0].url} muted preload="metadata" className="h-full w-full object-cover" /> : <img src={medios[0].url} alt={producto.nombre} className="h-full w-full object-cover" />}
                          {medios[0].tipo === "video" && <span className="absolute inset-0 flex items-center justify-center text-2xl text-white drop-shadow-lg sm:text-5xl">▶</span>}
                          {medios.length > 1 && <span className="absolute bottom-1 right-1 rounded-full bg-black/75 px-1.5 py-0.5 text-[9px] font-semibold text-white sm:bottom-3 sm:right-3 sm:px-3 sm:py-1 sm:text-xs">{medios.length} archivos</span>}
@@ -665,9 +665,9 @@ export default function CatalogoExternoPublicoPage() {
                        </button>)}</div>}
                      </div>
                   ) : (
-                     <div className="flex h-28 items-center justify-center bg-slate-100 text-[10px] text-slate-400 sm:h-56 sm:text-sm">Sin imagen</div>
+                     <div className="flex h-24 items-center justify-center bg-slate-100 text-[10px] text-slate-400 sm:h-56 sm:text-sm">Sin imagen</div>
                   )}
-                  <div className="flex min-w-0 flex-1 flex-col p-1.5 sm:p-3.5">
+                  <div className="flex min-w-0 flex-1 flex-col p-1 sm:p-3.5">
                     <p className="truncate text-[9px] font-semibold sm:text-xs" style={{ color: principal }}>{nombreCategoria}</p>
                     <h3 className="mt-0.5 line-clamp-2 min-h-[2.5em] break-words text-[11px] font-bold leading-tight sm:mt-1 sm:min-h-0 sm:text-lg sm:leading-snug">{producto.nombre}</h3>
                      {Array.isArray(producto.colores) && producto.colores.filter((nombre) => typeof nombre === "string" && nombre.trim()).length > 0 && (
@@ -686,12 +686,12 @@ export default function CatalogoExternoPublicoPage() {
                        </div>
                      )}
                     {producto.descripcion && <p className="mt-1 hidden line-clamp-2 whitespace-pre-line text-xs leading-5 text-slate-600 sm:block">{producto.descripcion}</p>}
-                    {producto.codigo?.trim() && <p className="mt-1 break-all text-[9px] leading-tight text-slate-500 sm:break-words sm:text-xs">Código: <strong>{producto.codigo}</strong></p>}
-                    <div className="mt-1.5 sm:mt-3">
+                    {producto.codigo?.trim() && <p className="mt-0.5 break-all text-[9px] leading-tight text-slate-500 sm:break-words sm:text-xs">Código: <strong>{producto.codigo}</strong></p>}
+                    <div className="mt-1 sm:mt-3">
                       <p className="text-[9px] font-semibold uppercase leading-tight text-slate-400 sm:text-xs">{producto.precio_mayorista != null ? "Precio minorista" : "Precio"}</p>
                       <p className="mt-0.5 break-words text-[11px] font-bold leading-tight sm:text-xl">{precioARS(Number(producto.precio))}</p>
                       {producto.precio_mayorista != null && (
-                        <div className="mt-1 rounded-md bg-emerald-50 p-1 sm:mt-2 sm:rounded-lg sm:p-2.5">
+                        <div className="mt-0.5 rounded-md bg-emerald-50 p-1 sm:mt-2 sm:rounded-lg sm:p-2.5">
                           <p className="text-[9px] font-semibold leading-tight text-emerald-700 sm:text-xs">Mayorista</p>
                           <p className="mt-0.5 break-words text-[11px] font-bold leading-tight text-emerald-800 sm:text-lg">{precioARS(Number(producto.precio_mayorista))}</p>
                           <p className="mt-0.5 text-[9px] leading-tight text-emerald-700 sm:text-xs">Desde {Math.max(1, Number(producto.cantidad_minima_mayorista || 10))} un.</p>
@@ -699,13 +699,13 @@ export default function CatalogoExternoPublicoPage() {
                       )}
                       {sinStock && <p className="mt-2 text-xs font-semibold text-slate-500">Sin stock</p>}
                     </div>
-                    <div className="mt-2 flex flex-1 flex-col justify-end gap-1 sm:mt-3 sm:gap-2">
+                    <div className="mt-1 flex flex-1 flex-col justify-end gap-1 sm:mt-3 sm:gap-2">
                       <button type="button" onClick={() => agregarAlCalculo(producto)} disabled={sinStock}
-                        className="w-full min-h-9 rounded-md bg-emerald-700 px-1 py-1.5 text-center text-[10px] font-bold leading-tight text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50 sm:rounded-lg sm:px-3 sm:py-2.5 sm:text-[13px]">
+                        className="w-full min-h-8 rounded-md bg-emerald-700 px-1 py-1 text-center text-[10px] font-bold leading-tight text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50 sm:rounded-lg sm:px-3 sm:py-2.5 sm:text-[13px]">
                         <span className="sm:hidden">🧮 Calcular</span><span className="hidden sm:inline">🧮 {calculoIniciado ? "Agregar al cálculo" : "Calcular mi compra"}</span>
                       </button>
                       <a href={linkConsulta(producto)} target="_blank" rel="noopener noreferrer" aria-label={`Consultar ${producto.nombre} por WhatsApp`}
-                        className="flex min-h-9 w-full items-center justify-center rounded-md px-1 py-1.5 text-center text-[10px] font-semibold leading-tight text-white transition hover:brightness-95 sm:block sm:rounded-lg sm:px-3 sm:py-2.5 sm:text-[13px]"
+                        className="flex min-h-8 w-full items-center justify-center rounded-md px-1 py-1 text-center text-[10px] font-semibold leading-tight text-white transition hover:brightness-95 sm:block sm:rounded-lg sm:px-3 sm:py-2.5 sm:text-[13px]"
                         style={{ backgroundColor: secundario }}><span className="sm:hidden">WhatsApp</span><span className="hidden sm:inline">Consultar por WhatsApp</span></a>
                     </div>
                   </div>
