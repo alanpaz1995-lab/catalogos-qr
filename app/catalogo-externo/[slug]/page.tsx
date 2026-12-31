@@ -417,8 +417,75 @@ export default function CatalogoExternoPublicoPage() {
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-800">
+      {/* Cabecera compacta exclusiva de celulares: mantiene el catálogo visible antes. */}
+      <header className="px-3 pt-3 sm:hidden">
+        <div
+          className="relative mx-auto flex min-h-[175px] flex-col justify-end overflow-hidden rounded-[18px] border border-white/15 bg-slate-950 shadow-xl"
+          style={{ backgroundColor: principal }}
+        >
+          {catalogo.portada_url && (
+            <img
+              src={catalogo.portada_url}
+              alt={`Portada de ${catalogo.nombre}`}
+              className="absolute inset-0 h-full w-full object-cover"
+            />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/95 via-slate-950/75 to-slate-950/35" />
+          <div
+            className="absolute inset-x-0 bottom-0 h-1"
+            style={{ background: `linear-gradient(90deg, ${principal}, ${secundario})` }}
+          />
+          <div className="relative z-10 w-full p-3">
+            <span className="inline-flex items-center rounded-full border border-white/30 bg-black/40 px-2.5 py-1 text-[9px] font-extrabold uppercase tracking-[0.14em] text-white">
+              Catálogo oficial
+            </span>
+            <div className="mt-2 flex items-center gap-2.5">
+              {fotoPerfil ? (
+                <img
+                  src={fotoPerfil}
+                  alt={`Logo de ${catalogo.nombre}`}
+                  className="h-12 w-12 shrink-0 rounded-xl border-2 border-white object-cover shadow-lg"
+                />
+              ) : (
+                <div
+                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border-2 border-white/80 text-xl font-black text-white"
+                  style={{ backgroundColor: principal }}
+                  aria-hidden="true"
+                >
+                  {catalogo.nombre.charAt(0).toUpperCase()}
+                </div>
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="text-[9px] font-semibold uppercase tracking-[0.06em] text-white/80">
+                  Bienvenidos a nuestro catálogo
+                </p>
+                <h1 className="break-words text-xl font-black leading-tight text-white drop-shadow-lg">
+                  {catalogo.nombre}
+                </h1>
+                {catalogo.descripcion && (
+                  <p className="mt-0.5 line-clamp-1 whitespace-pre-line text-[11px] text-white/90">
+                    {catalogo.descripcion}
+                  </p>
+                )}
+              </div>
+            </div>
+            {whatsapp && (
+              <a
+                href={`https://wa.me/${whatsapp}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-2 flex min-h-9 w-full items-center justify-center rounded-lg px-3 py-1.5 text-center text-xs font-extrabold text-white shadow-lg transition hover:brightness-110"
+                style={{ backgroundColor: secundario }}
+              >
+                Contactar por WhatsApp ↗
+              </a>
+            )}
+          </div>
+        </div>
+      </header>
+
       {/* Portada integrada, con el estilo visual del panel ComerSys. */}
-      <header className="px-3 pt-3 sm:px-8 sm:pt-8">
+      <header className="hidden sm:block sm:px-8 sm:pt-8">
         <div
           className="relative mx-auto flex min-h-[255px] max-w-7xl items-end overflow-hidden rounded-[22px] border border-white/15 bg-slate-950 shadow-2xl sm:min-h-[420px] sm:rounded-[36px]"
           style={{ backgroundColor: principal }}
