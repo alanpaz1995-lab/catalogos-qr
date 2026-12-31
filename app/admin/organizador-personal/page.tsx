@@ -8,6 +8,11 @@ type EstadoAcceso = "verificando" | "autorizado" | "denegado" | "error";
 type Vista = "inicio" | "agregar" | "tareas" | "completadas";
 
 type Repeticion = "ninguna" | "diaria" | "semanal" | "mensual";
+const BUCKET_FOTOS = "op-tareas-fotos";
+const MAX_FOTO_BYTES = 5 * 1024 * 1024;
+const FORMATOS_FOTO: Record<string, string> = {
+  "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif",
+};
 type Tarea = {
   id: string;
   usuario_id: string;
@@ -18,6 +23,7 @@ type Tarea = {
   repeticion: Repeticion;
   descripcion: string | null;
   detalles: string | null;
+  foto_path: string | null;
   completada: boolean;
   fecha_completada: string | null;
 };
@@ -119,6 +125,10 @@ export default function OrganizadorPersonalPage() {
   const [descripcion, setDescripcion] = useState("");
   const [detallesAbiertos, setDetallesAbiertos] = useState(false);
   const [detalles, setDetalles] = useState("");
+  const [fotoNueva, setFotoNueva] = useState<File | null>(null);
+  const [fotoPreview, setFotoPreview] = useState<string | null>(null);
+  const [quitarFoto, setQuitarFoto] = useState(false);
+  const [fotosFirmadas, setFotosFirmadas] = useState<Record<string, string>>({});
   const [tareas, setTareas] = useState<Tarea[]>([]);
   const [ocurrencias, setOcurrencias] = useState<Ocurrencia[]>([]);
   const [cargandoTareas, setCargandoTareas] = useState(false);
@@ -127,6 +137,13 @@ export default function OrganizadorPersonalPage() {
   const [editandoId, setEditandoId] = useState<string | null>(null);
   const [errorTareas, setErrorTareas] = useState("");
   const [aviso, setAviso] = useState("");
+
+  useEffect(() => {
+    if (!fotoNueva) { setFotoPreview(null); return; }
+    const url = URL.createObjectURL(fotoNueva);
+    setFotoPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [fotoNueva]);
 
   useEffect(() => {
     let activo = true;
@@ -173,7 +190,7 @@ export default function OrganizadorPersonalPage() {
       if (errorUsuario || !user) throw new Error("No se pudo verificar la sesión.");
       const [consultaTareas, consultaOcurrencias] = await Promise.all([
         supabase.from("op_tareas_nuevas")
-          .select("id,usuario_id,nombre,nombre_cliente,hora,vencimiento,repeticion,descripcion,detalles,completada,fecha_completada")
+          .select("id,usuario_id,nombre,nombre_cliente,hora,vencimiento,repeticion,descripcion,detalles,foto_path,completada,fecha_completada")
           .eq("usuario_id", user.id)
           .order("vencimiento", { ascending: true }),
         supabase.from("op_tarea_ocurrencias")
@@ -183,8 +200,16 @@ export default function OrganizadorPersonalPage() {
       ]);
       if (consultaTareas.error) throw consultaTareas.error;
       if (consultaOcurrencias.error) throw consultaOcurrencias.error;
-      setTareas((consultaTareas.data ?? []) as Tarea[]);
+      const tareasCargadas = (consultaTareas.data ?? []) as Tarea[];
+      setTareas(tareasCargadas);
       setOcurrencias((consultaOcurrencias.data ?? []) as Ocurrencia[]);
+      const fotos = await Promise.all(
+        tareasCargadas.filter(t => t.foto_path).map(async t => {
+          const { data, error } = await supabase.storage.from(BUCKET_FOTOS).createSignedUrl(t.foto_path!, 3600);
+          return { path: t.foto_path!, url: error ? "" : (data?.signedUrl ?? "") };
+        })
+      );
+      setFotosFirmadas(Object.fromEntries(fotos.filter(f => f.url).map(f => [f.path, f.url])));
     } catch (error) {
       setErrorTareas(error instanceof Error ? error.message : "No se pudieron cargar las tareas.");
     } finally {
@@ -232,18 +257,36 @@ export default function OrganizadorPersonalPage() {
     setDescripcion("");
     setDetalles("");
     setDetallesAbiertos(false);
+    setFotoNueva(null);
+    setQuitarFoto(false);
   }
 
   async function guardarTarea(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
     if (guardando) return;
     if (!nombreTarea.trim() || !vencimiento) { setErrorTareas("Completá el nombre y el vencimiento."); return; }
+    if (fotoNueva && (!FORMATOS_FOTO[fotoNueva.type] || fotoNueva.size > MAX_FOTO_BYTES)) {
+      setErrorTareas("La foto debe ser JPG, PNG, WebP o GIF y pesar hasta 5 MB.");
+      return;
+    }
     setGuardando(true);
     setErrorTareas("");
     setAviso("");
+    let subidaNueva: string | null = null;
     try {
       const { data: { user }, error: errorUsuario } = await supabase.auth.getUser();
       if (errorUsuario || !user) throw new Error("Iniciá sesión para guardar tareas.");
+      const anterior = editandoId ? tareas.find(t => t.id === editandoId)?.foto_path ?? null : null;
+      if (fotoNueva) {
+        const extension = FORMATOS_FOTO[fotoNueva.type];
+        subidaNueva = `${user.id}/${crypto.randomUUID()}.${extension}`;
+        const { error: errorFoto } = await supabase.storage.from(BUCKET_FOTOS).upload(subidaNueva, fotoNueva, {
+          upsert: false,
+          contentType: fotoNueva.type,
+        });
+        if (errorFoto) throw new Error(`No se pudo subir la foto: ${errorFoto.message}`);
+      }
+      const fotoPath = subidaNueva ?? (quitarFoto ? null : anterior);
       const registro = {
         nombre: nombreTarea.trim(),
         nombre_cliente: nombreCliente.trim() || null,
@@ -252,6 +295,7 @@ export default function OrganizadorPersonalPage() {
         repeticion: repetir,
         descripcion: descripcion.trim() || null,
         detalles: detalles.trim() || null,
+        foto_path: fotoPath,
         updated_at: new Date().toISOString(),
       };
       if (editandoId) {
@@ -265,6 +309,11 @@ export default function OrganizadorPersonalPage() {
         if (error) throw error;
         if (!data) throw new Error("No se pudo confirmar la creación.");
       }
+      if (anterior && anterior !== fotoPath) {
+        const { error: borrarAnterior } = await supabase.storage.from(BUCKET_FOTOS).remove([anterior]);
+        if (borrarAnterior) console.warn("Foto anterior no eliminada:", borrarAnterior.message);
+      }
+      subidaNueva = null; // Ya quedó vinculada a una tarea guardada.
       setSeleccionada(vencimiento);
       const [anio, numeroMes] = vencimiento.split("-").map(Number);
       setMes(new Date(anio, numeroMes - 1, 1));
@@ -273,6 +322,7 @@ export default function OrganizadorPersonalPage() {
       await cargarTareas();
       setVista("inicio");
     } catch (error) {
+      if (subidaNueva) await supabase.storage.from(BUCKET_FOTOS).remove([subidaNueva]);
       setErrorTareas(error instanceof Error ? error.message : "No se pudo guardar la tarea.");
     } finally { setGuardando(false); }
   }
@@ -288,6 +338,8 @@ export default function OrganizadorPersonalPage() {
     setDescripcion(original.descripcion ?? "");
     setDetalles(original.detalles ?? "");
     setDetallesAbiertos(Boolean(original.detalles));
+    setFotoNueva(null);
+    setQuitarFoto(false);
     setErrorTareas("");
     setAviso("");
     setVista("agregar");
@@ -341,6 +393,11 @@ export default function OrganizadorPersonalPage() {
         .delete().eq("id", tarea.tareaBaseId).eq("usuario_id", user.id).select("id").single();
       if (error) throw error;
       if (!data) throw new Error("No se pudo confirmar la eliminación.");
+      const fotoPath = tareas.find(t => t.id === tarea.tareaBaseId)?.foto_path;
+      if (fotoPath) {
+        const { error: errorFoto } = await supabase.storage.from(BUCKET_FOTOS).remove([fotoPath]);
+        if (errorFoto) console.warn("Foto de tarea eliminada pendiente de limpieza:", errorFoto.message);
+      }
       setAviso("Tarea eliminada.");
       await cargarTareas();
     } catch (error) {
@@ -361,6 +418,12 @@ export default function OrganizadorPersonalPage() {
           <p className="mt-1 text-sm text-slate-400">{tarea.vencimiento.split("-").reverse().join("/")}{tarea.hora ? ` · ${tarea.hora.slice(0, 5)}` : ""}{tarea.nombre_cliente ? ` · ${tarea.nombre_cliente}` : ""}</p>
           {tarea.descripcion && <p className="mt-1 whitespace-pre-wrap text-sm text-slate-300">{tarea.descripcion}</p>}
           {tarea.detalles && <p className="mt-1 whitespace-pre-wrap text-xs text-slate-400">Detalles: {tarea.detalles}</p>}
+          {tarea.foto_path && fotosFirmadas[tarea.foto_path] && (
+            <a href={fotosFirmadas[tarea.foto_path]} target="_blank" rel="noopener noreferrer" className="mt-3 inline-block" title="Ver fotografía de la tarea">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={fotosFirmadas[tarea.foto_path]} alt={`Foto adjunta de ${tarea.nombre}`} className="max-h-36 max-w-48 rounded-xl border border-white/10 bg-slate-900 object-contain" />
+            </a>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={Boolean(accionandoId)} onClick={() => void alternarCompletada(tarea)} className="rounded-lg bg-indigo-500/15 px-3 py-2 text-xs font-bold text-indigo-100 hover:bg-indigo-500/25 disabled:opacity-40">{tarea.completada ? "Reabrir" : "Completar"}</button>
@@ -520,6 +583,31 @@ export default function OrganizadorPersonalPage() {
                       <label className="block"><span className="mb-2 block text-sm font-semibold text-slate-200">Vencimiento <span className="text-amber-400">*</span></span><input type="date" required value={vencimiento} onChange={e => setVencimiento(e.target.value)} className="w-full rounded-xl border border-white/15 bg-[#222731] px-4 py-3.5 text-base text-white outline-none transition focus:border-indigo-400 [color-scheme:dark]" /></label>
                       <label className="block lg:col-span-2"><span className="mb-2 block text-sm font-semibold text-slate-200">Repetir</span><select value={repetir} onChange={e => setRepetir(e.target.value as Repeticion)} className="w-full rounded-xl border border-white/15 bg-[#222731] px-4 py-3.5 text-base text-white outline-none transition focus:border-indigo-400"><option value="ninguna">No repetir</option><option value="diaria">Diariamente</option><option value="semanal">Semanalmente</option><option value="mensual">Mensualmente</option></select></label>
                       <label className="block lg:col-span-2"><span className="mb-2 block text-sm font-semibold text-slate-200">Descripción</span><textarea rows={4} value={descripcion} onChange={e => setDescripcion(e.target.value)} placeholder="Descripción de la tarea..." className="w-full resize-y rounded-xl border border-white/15 bg-[#222731] px-4 py-3.5 text-base text-white outline-none transition focus:border-indigo-400" /></label>
+                      <div className="lg:col-span-2 rounded-xl border border-white/10 bg-[#171e2d] p-4">
+                        <label htmlFor="foto-adjunta-tarea" className="mb-2 block text-sm font-semibold text-slate-200">📷 Foto de la tarea <span className="font-normal text-slate-400">(opcional)</span></label>
+                        <input id="foto-adjunta-tarea" type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={e => {
+                          setFotoNueva(e.target.files?.[0] ?? null);
+                          if (e.target.files?.length) setQuitarFoto(false);
+                        }} className="w-full rounded-xl border border-white/15 bg-[#222731] px-3 py-3 text-sm text-slate-200 file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-600 file:px-3 file:py-2 file:font-bold file:text-white" />
+                        <p className="mt-2 text-xs text-slate-400">JPG, PNG, WebP o GIF. Hasta 5 MB. Si no adjuntás una foto, la tarea se guarda normalmente.</p>
+                        {fotoPreview && (
+                          <div className="mt-3 flex flex-wrap items-start gap-3">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={fotoPreview} alt="Vista previa de la foto seleccionada" className="max-h-44 max-w-52 rounded-xl border border-white/10 object-contain" />
+                            <button type="button" className="rounded-lg border border-white/15 px-3 py-2 text-xs hover:bg-white/10" onClick={() => { setFotoNueva(null); const input = document.getElementById("foto-adjunta-tarea") as HTMLInputElement | null; if (input) input.value = ""; }}>Quitar selección</button>
+                          </div>
+                        )}
+                        {!fotoNueva && !quitarFoto && editandoId && tareas.find(t => t.id === editandoId)?.foto_path && (
+                          <div className="mt-3 flex flex-wrap items-center gap-3">
+                            {fotosFirmadas[tareas.find(t => t.id === editandoId)!.foto_path!] && (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={fotosFirmadas[tareas.find(t => t.id === editandoId)!.foto_path!]} alt="Fotografía actual" className="max-h-32 max-w-40 rounded-lg object-contain" />
+                            )}
+                            <button type="button" onClick={() => setQuitarFoto(true)} className="rounded-lg border border-red-400/30 px-3 py-2 text-xs text-red-300">Quitar foto actual</button>
+                          </div>
+                        )}
+                        {quitarFoto && <p className="mt-2 text-xs text-amber-300">La foto actual se quitará cuando guardes los cambios.</p>}
+                      </div>
                       <div className="lg:col-span-2">
                         <button type="button" aria-expanded={detallesAbiertos} aria-controls="detalles-tarea" onClick={() => setDetallesAbiertos(v => !v)} className="rounded-xl border border-indigo-400/30 bg-indigo-500/10 px-4 py-3 text-sm font-bold text-indigo-200 hover:bg-indigo-500/20">{detallesAbiertos ? "− Ocultar detalles" : "+ Detalles"}</button>
                         {detallesAbiertos && <div id="detalles-tarea" className="mt-4 rounded-xl border border-white/10 bg-[#171e2d] p-4"><label className="block"><span className="mb-2 block text-sm font-semibold">Detalles adicionales (opcional)</span><textarea rows={3} value={detalles} onChange={e => setDetalles(e.target.value)} placeholder="Notas o información adicional..." className="w-full resize-y rounded-xl border border-white/15 bg-[#222731] px-4 py-3 text-base text-white outline-none focus:border-indigo-400" /></label></div>}

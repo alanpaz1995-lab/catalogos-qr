@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import QRCode from "qrcode";
 import { ChangeEvent, FormEvent, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase/client";
 
@@ -83,6 +84,10 @@ export default function CatalogosExternosAdminPage() {
   const [modoOscuro, setModoOscuro] = useState(false);
   const [cambiandoEstadoId, setCambiandoEstadoId] = useState<number | null>(null);
   const [eliminandoId, setEliminandoId] = useState<number | null>(null);
+  const [catalogoQR, setCatalogoQR] = useState<CatalogoExterno | null>(null);
+  const [imagenQR, setImagenQR] = useState("");
+  const [generandoQR, setGenerandoQR] = useState(false);
+  const [errorQR, setErrorQR] = useState("");
 
   useEffect(() => {
     const aplicarTema = () => {
@@ -254,6 +259,53 @@ export default function CatalogosExternosAdminPage() {
       setMensaje(`Enlace de «${catalogo.nombre}» copiado. Ya podés enviárselo al dueño del emprendimiento.`);
     } catch {
       setError("No se pudo copiar automáticamente el enlace. Comprobá los permisos del navegador.");
+    }
+  }
+
+  // Cada QR se genera localmente en el navegador. No se envía el enlace a servicios externos.
+  function urlCatalogoQR(catalogo: CatalogoExterno) {
+    return `https://www.comersysapp.com/catalogo-externo/${encodeURIComponent(catalogo.slug)}`;
+  }
+
+  async function verQR(catalogo: CatalogoExterno) {
+    setCatalogoQR(catalogo);
+    setImagenQR("");
+    setErrorQR("");
+    setGenerandoQR(true);
+    try {
+      const imagen = await QRCode.toDataURL(urlCatalogoQR(catalogo), {
+        width: 720,
+        margin: 3,
+        errorCorrectionLevel: "H",
+        color: { dark: "#111827", light: "#FFFFFF" },
+      });
+      setImagenQR(imagen);
+    } catch (err) {
+      console.error("No se pudo generar el QR:", err);
+      setErrorQR("No se pudo generar el código QR.");
+    } finally {
+      setGenerandoQR(false);
+    }
+  }
+
+  async function descargarQR(catalogo: CatalogoExterno) {
+    setError("");
+    try {
+      const imagen = await QRCode.toDataURL(urlCatalogoQR(catalogo), {
+        width: 1200,
+        margin: 4,
+        errorCorrectionLevel: "H",
+        color: { dark: "#111827", light: "#FFFFFF" },
+      });
+      const enlace = document.createElement("a");
+      enlace.href = imagen;
+      enlace.download = `QR-${catalogo.slug}.png`;
+      document.body.appendChild(enlace);
+      enlace.click();
+      enlace.remove();
+    } catch (err) {
+      console.error("No se pudo descargar el QR:", err);
+      setError("No se pudo descargar el código QR. Intentá nuevamente.");
     }
   }
 
@@ -510,6 +562,12 @@ export default function CatalogosExternosAdminPage() {
                       <button type="button" onClick={() => void copiarEnlace(catalogo)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold hover:bg-slate-50">
                         Copiar enlace
                       </button>
+                      <button type="button" onClick={() => void verQR(catalogo)} className="rounded-lg border border-blue-200 px-3 py-2 text-sm font-bold text-blue-700 hover:bg-blue-50">
+                        Ver QR
+                      </button>
+                      <button type="button" onClick={() => void descargarQR(catalogo)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold hover:bg-slate-50">
+                        Descargar QR
+                      </button>
                       <button
                         type="button"
                         disabled={cambiandoEstadoId !== null || guardando}
@@ -534,6 +592,29 @@ export default function CatalogosExternosAdminPage() {
           )}
         </section>
       </div>
+
+      {catalogoQR && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) setCatalogoQR(null); }}>
+          <section role="dialog" aria-modal="true" aria-labelledby="titulo-catalogo-qr" className={`w-full max-w-md rounded-2xl border p-5 shadow-2xl ${modoOscuro ? "border-neutral-700 bg-[#171717] text-white" : "border-slate-200 bg-white text-slate-900"}`}>
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 id="titulo-catalogo-qr" className="text-xl font-black">QR de {catalogoQR.nombre}</h2>
+                <p className="mt-1 text-sm text-slate-400">Escanealo para abrir el catálogo público.</p>
+              </div>
+              <button type="button" aria-label="Cerrar QR" onClick={() => setCatalogoQR(null)} className="rounded-lg border border-slate-500 px-3 py-1.5 font-bold">✕</button>
+            </div>
+            <div className="mt-5 flex min-h-64 items-center justify-center rounded-xl bg-white p-4">
+              {generandoQR ? <p className="text-slate-600">Generando QR...</p> : imagenQR ? <img src={imagenQR} alt={`Código QR para ${catalogoQR.nombre}`} className="h-auto w-full max-w-72" /> : <p className="text-red-600">{errorQR || "No se pudo mostrar el QR."}</p>}
+            </div>
+            <p className={`mt-3 break-all text-center text-xs ${modoOscuro ? "text-slate-300" : "text-slate-600"}`}>{urlCatalogoQR(catalogoQR)}</p>
+            {!catalogoQR.activo && <p className="mt-2 text-center text-xs font-semibold text-amber-500">Este catálogo está pausado. El QR funcionará cuando lo reactives.</p>}
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button type="button" onClick={() => setCatalogoQR(null)} className="rounded-lg border border-slate-500 px-4 py-2 text-sm font-bold">Cerrar</button>
+              <button type="button" disabled={generandoQR || !imagenQR} onClick={() => void descargarQR(catalogoQR)} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">Descargar PNG</button>
+            </div>
+          </section>
+        </div>
+      )}
     </main>
   );
 }
