@@ -418,9 +418,9 @@ export default function CatalogoExternoPublicoPage() {
   return (
     <main className="min-h-screen bg-slate-50 text-slate-800">
       {/* Portada integrada, con el estilo visual del panel ComerSys. */}
-      <header className="px-4 pt-5 sm:px-8 sm:pt-8">
+      <header className="px-3 pt-3 sm:px-8 sm:pt-8">
         <div
-          className="relative mx-auto flex min-h-[340px] max-w-7xl items-end overflow-hidden rounded-[28px] border border-white/15 bg-slate-950 shadow-2xl sm:min-h-[420px] sm:rounded-[36px]"
+          className="relative mx-auto flex min-h-[255px] max-w-7xl items-end overflow-hidden rounded-[22px] border border-white/15 bg-slate-950 shadow-2xl sm:min-h-[420px] sm:rounded-[36px]"
           style={{ backgroundColor: principal }}
         >
           {catalogo.portada_url && (
@@ -437,20 +437,20 @@ export default function CatalogoExternoPublicoPage() {
             style={{ background: `linear-gradient(90deg, ${principal}, ${secundario})` }}
           />
 
-          <div className="relative z-10 w-full p-6 sm:p-9 lg:p-11">
-            <div className="mb-7 inline-flex items-center gap-2 rounded-full border border-white/30 bg-black/30 px-4 py-2 text-[11px] font-extrabold uppercase tracking-[0.18em] text-white backdrop-blur-sm">
+          <div className="relative z-10 w-full p-4 sm:p-9 lg:p-11">
+            <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-white/30 bg-black/30 px-3 py-1.5 text-[10px] sm:mb-7 sm:px-4 sm:py-2 sm:text-[11px] font-extrabold uppercase tracking-[0.18em] text-white backdrop-blur-sm">
               Catálogo oficial
             </div>
-            <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:gap-7">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:gap-7">
               {fotoPerfil ? (
                 <img
                   src={fotoPerfil}
                   alt={`Logo de ${catalogo.nombre}`}
-                  className="h-24 w-24 shrink-0 rounded-3xl border-4 border-white object-cover shadow-xl sm:h-36 sm:w-36"
+                  className="h-16 w-16 shrink-0 rounded-2xl border-[3px] border-white object-cover shadow-xl sm:h-36 sm:w-36 sm:rounded-3xl sm:border-4"
                 />
               ) : (
                 <div
-                  className="flex h-24 w-24 shrink-0 items-center justify-center rounded-3xl border-4 border-white/80 text-4xl font-black text-white shadow-xl sm:h-36 sm:w-36 sm:text-6xl"
+                  className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border-[3px] border-white/80 text-3xl font-black text-white shadow-xl sm:h-36 sm:w-36 sm:rounded-3xl sm:border-4 sm:text-6xl"
                   style={{ backgroundColor: principal }}
                   aria-hidden="true"
                 >
@@ -458,14 +458,14 @@ export default function CatalogoExternoPublicoPage() {
                 </div>
               )}
               <div className="min-w-0 flex-1">
-                <p className="mb-2 text-xs font-bold uppercase tracking-[0.2em] text-white/75">
+                <p className="mb-1 text-[10px] font-bold uppercase tracking-[0.14em] text-white/75 sm:mb-2 sm:text-xs sm:tracking-[0.2em]">
                   Bienvenidos a nuestro catálogo
                 </p>
-                <h1 className="break-words text-4xl font-black leading-tight text-white drop-shadow-lg sm:text-5xl lg:text-6xl">
+                <h1 className="break-words text-2xl font-black leading-tight text-white drop-shadow-lg sm:text-5xl lg:text-6xl">
                   {catalogo.nombre}
                 </h1>
                 {catalogo.descripcion && (
-                  <p className="mt-3 max-w-2xl whitespace-pre-line text-sm leading-relaxed text-white/90 sm:text-base">
+                  <p className="mt-1.5 max-w-2xl whitespace-pre-line text-xs leading-relaxed text-white/90 sm:mt-3 sm:text-base">
                     {catalogo.descripcion}
                   </p>
                 )}
@@ -475,7 +475,7 @@ export default function CatalogoExternoPublicoPage() {
                   href={`https://wa.me/${whatsapp}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex shrink-0 items-center justify-center rounded-2xl px-5 py-3.5 text-center text-sm font-extrabold text-white shadow-lg transition hover:brightness-110"
+                  className="inline-flex shrink-0 items-center justify-center rounded-xl px-4 py-2.5 text-center text-xs font-extrabold text-white shadow-lg transition hover:brightness-110 sm:rounded-2xl sm:px-5 sm:py-3.5 sm:text-sm"
                   style={{ backgroundColor: secundario }}
                 >
                   Contactar por WhatsApp ↗
@@ -560,19 +560,19 @@ export default function CatalogoExternoPublicoPage() {
         </div>
       )}
 
-      <section className="mx-auto max-w-7xl px-5 py-9 sm:px-8">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <section className="mx-auto max-w-7xl px-4 py-5 sm:px-8 sm:py-9">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
           <div>
-            <h2 className="text-2xl font-bold">Nuestros productos</h2>
-            <p className="mt-1 text-sm text-slate-500">Explorá el catálogo y consultá directamente al negocio.</p>
+            <h2 className="text-xl font-bold sm:text-2xl">Nuestros productos</h2>
+            <p className="mt-1 text-xs text-slate-500 sm:text-sm">Explorá el catálogo y consultá directamente al negocio.</p>
           </div>
-          <input type="search" aria-label="Buscar productos" placeholder="Buscar por nombre, categoría o código..." value={busqueda} onChange={(e) => setBusqueda(e.target.value)} className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 outline-none focus:ring-2 sm:max-w-md" style={{ outlineColor: principal }} />
+          <input type="search" aria-label="Buscar productos" placeholder="Buscar por nombre, categoría o código..." value={busqueda} onChange={(e) => setBusqueda(e.target.value)} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:ring-2 sm:max-w-md sm:px-4 sm:py-3 sm:text-base" style={{ outlineColor: principal }} />
         </div>
 
-        <div className="mt-6 flex flex-wrap gap-2">
-          <button type="button" onClick={() => setCategoriaActual("todos")} className="rounded-full px-4 py-2 text-sm font-semibold" style={categoriaActual === "todos" ? { backgroundColor: principal, color: "white" } : { backgroundColor: "#e2e8f0" }}>Todos</button>
+        <div className="mt-4 flex flex-wrap gap-2 sm:mt-6">
+          <button type="button" onClick={() => setCategoriaActual("todos")} className="rounded-full px-3 py-1.5 text-xs font-semibold sm:px-4 sm:py-2 sm:text-sm" style={categoriaActual === "todos" ? { backgroundColor: principal, color: "white" } : { backgroundColor: "#e2e8f0" }}>Todos</button>
           {categoriasVisibles.map((cat) => (
-            <button type="button" key={cat.id} onClick={() => setCategoriaActual(cat.id)} className="rounded-full px-4 py-2 text-sm font-semibold" style={categoriaActual === cat.id ? { backgroundColor: principal, color: "white" } : { backgroundColor: "#e2e8f0" }}>{cat.nombre}</button>
+            <button type="button" key={cat.id} onClick={() => setCategoriaActual(cat.id)} className="rounded-full px-3 py-1.5 text-xs font-semibold sm:px-4 sm:py-2 sm:text-sm" style={categoriaActual === cat.id ? { backgroundColor: principal, color: "white" } : { backgroundColor: "#e2e8f0" }}>{cat.nombre}</button>
           ))}
         </div>
 
