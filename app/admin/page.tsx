@@ -2495,6 +2495,31 @@ const cargarDashboard = useCallback(async () => {
                   MÓDULO EXCLUSIVO · EMPRESA ID 1
                 </p>
                 <h2 className="mt-1 text-lg font-black text-slate-900">
+                  Presupuestos de Catálogos
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  Creá presupuestos para catálogos online, con planes por cantidad de productos,
+                  costo de creación y mantenimiento mensual.
+                </p>
+              </div>
+              <Link
+                href="/admin/presupuestos-catalogos"
+                className="shrink-0 rounded-2xl bg-[#c70058] px-5 py-3 text-center text-sm font-black text-white shadow-sm transition hover:bg-[#a9004b]"
+              >
+                📑 Abrir Presupuestos de Catálogos
+              </Link>
+            </div>
+          </section>
+        )}
+
+        {empresa?.id === 1 && (
+          <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="text-xs font-black uppercase tracking-[0.18em] text-slate-400">
+                  MÓDULO EXCLUSIVO · EMPRESA ID 1
+                </p>
+                <h2 className="mt-1 text-lg font-black text-slate-900">
                   Organizador Personal
                 </h2>
                 <p className="mt-1 text-sm text-slate-500">
