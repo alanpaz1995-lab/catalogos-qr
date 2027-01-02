@@ -2526,6 +2526,12 @@ const cargarDashboard = useCallback(async () => {
                   Agenda, alertas, notas y control de ingresos, gastos y compromisos personales.
                 </p>
               </div>
+              <button type="button" className="rounded-2xl bg-slate-950 px-5 py-3 font-bold text-cyan-200 hover:bg-slate-800"
+                onClick={() => {
+                  const office = window.open("/oficina", "ComerSysOficina", "popup,width=1280,height=760,resizable=yes");
+                  if (office) office.focus();
+                  else window.alert("Permití ventanas emergentes para abrir la oficina.");
+                }}>Oficina virtual ↗</button>
               <Link
                 href="/admin/organizador-personal"
                 className="shrink-0 rounded-2xl bg-indigo-700 px-5 py-3 text-center text-sm font-black text-white shadow-sm transition hover:bg-indigo-800"
