@@ -77,8 +77,26 @@ render();setInterval(render,1000)
 </script><script>
 ;(()=>{
 const names=['anto','sofia','jaky'];
+const chatLinks=[
+ 'https://chatgpt.com/dots/bf2b903996529905e6041d417da7ae682ab852de6658daba1e58ca62c915cf10~6b198c3e3d2483e8a9230384e8058d86',
+ 'https://chatgpt.com/c/6b38839a-b848-83ae-88f4-0af0870acfd0',
+ 'https://chatgpt.com/c/6b3883b6-f18c-83ac-9316-85e91c219daf'
+];
+const platform=navigator.userAgentData?.platform||'';
+const ua=navigator.userAgent||'';
+const windowsDesktop=(platform.toLowerCase()==='windows'||/Windows/i.test(ua))&&!/Android|iPhone|iPad|iPod/i.test(ua);
 document.querySelectorAll('.tag').forEach((tag,i)=>{if(!names[i])return;tag.onclick=()=>{
  hide();
+ if(!windowsDesktop){
+   const link=document.createElement('a');
+   link.href=chatLinks[i];
+   link.target='_blank';
+   link.rel='noopener noreferrer';
+   document.body.append(link);
+   link.click();
+   link.remove();
+   return;
+ }
  const w=Math.max(360,Math.floor(parent.outerWidth/3)-12),h=Math.max(400,Math.floor(parent.outerHeight*0.54));
  const x=Math.round(parent.screenX+(i+0.5)*parent.outerWidth/3-w/2),y=Math.round(parent.screenY+12);
  window.location.href=`comersys-chat03://${names[i]}/${x}/${y}/${w}/${h}`;
